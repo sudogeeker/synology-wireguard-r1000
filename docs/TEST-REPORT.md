@@ -34,6 +34,8 @@
 | `bin/synowg-app-priv` | `75d4fb8031a00275cd0591c187a2a45d5a957e8993d4fa96b4857e0086e2a8f1` |
 | `bin/synowg` | `a88ac4b86f87ad68922bda8d4b811788118654a3fa78317a49c396d52df24be6` |
 
+以匿名 HTTPS 從固定提交重新下載 0003 公開交付檔。單檔安裝器為 3,386,839 bytes，SPK 為 2,498,560 bytes。已驗證 Ed25519 簽章，核對清單及封裝內容。[診斷版固定提交](https://github.com/sudogeeker/synology-wireguard-r1000/tree/aa5ae4943b6252e8db76955920a0454131e9c02c)
+
 ## 歷史驗收範圍
 
 以下為 0001 和 0002 的紀錄。0003 的 `wireguard.ko`、`wg` 及 `wg-quick` 與這兩版逐位元組相同。0003 更新了 CGI、權限檢查與管理程式，實際重跑的項目列在上節。

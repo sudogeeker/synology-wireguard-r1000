@@ -6,7 +6,13 @@
 
 0002 上，已登入管理員開啟正確入口仍可能看到 DSM 通用錯誤頁。請先保留生產環境現狀。下列診斷專供**已啟動、已授權的隔離測試 NAS**。先以管理員登入 DSM，關閉其他 SynoWG 分頁。執行前預留一次套件更新的中斷時間。DSM 會先停止再啟動套件，既有受管隧道可能中斷。
 
-使用 0003 的單檔安裝器加上 `--diagnose`。診斷會先核對 0001 或 0002 套件內三支程式的 SHA-256，符合才透過套件中心更新。接著核對 0003 的 CGI、權限檢查程式及管理工具，以 root 私有暫存目錄內驗明的程式執行 `web-check`。已裝 0003 時重跑只核對及觀察。原有管理服務沿用先前授權的版本，0001 的系統 CLI 本身沒有 `web-check`。
+在隔離測試 NAS 的管理員終端機執行下列一行。指令固定公開提交和 SHA-256，使用 0003 的單檔安裝器加上 `--diagnose`。[安裝器、SPK、簽章與原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/aa5ae4943b6252e8db76955920a0454131e9c02c)
+
+```sh
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/aa5ae4943b6252e8db76955920a0454131e9c02c/SynoWG-install.sh; echo "a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1  $f" | sha256sum -c -; /bin/sh "$f" --diagnose'
+```
+
+診斷會先核對 0001 或 0002 套件內三支程式的 SHA-256，符合才透過套件中心更新。接著核對 0003 的 CGI、權限檢查程式及管理工具，以 root 私有暫存目錄內驗明的程式執行 `web-check`。已裝 0003 時重跑只核對及觀察。原有管理服務沿用先前授權的版本，0001 的系統 CLI 本身沒有 `web-check`。
 
 看到 `web-check ready` 後，在 **90 秒內**從已登入的 DSM 主選單點一次 SynoWG。觀察器遇到拒絕、收到首頁及狀態成功事件、逾時或中斷就結束。診斷失敗回傳非零，已完成的 SPK 更新保留。要回報時只複製 `SynoWG stage=` 開頭的行。每輪只測一個身分，避免其他分頁的自動狀態查詢干擾結果。
 
