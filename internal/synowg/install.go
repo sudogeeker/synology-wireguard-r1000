@@ -38,12 +38,12 @@ const (
 	unit        = `[Unit]
 Description=SynoWG local WireGuard helper
 After=local-fs.target
-StartLimitInterval=120
-StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=/usr/local/libexec/synowg/anchor supervise
+StartLimitInterval=120
+StartLimitBurst=5
 Restart=on-failure
 RestartSec=8
 TimeoutStopSec=40
@@ -309,7 +309,8 @@ func (i Installation) Authorize() (err error) {
 			return
 		}
 		if wroteUnit {
-			err = errors.Join(err, systemctl("disable", "--now", unitName), removeUnitLink(), removeFile(unitPath), systemctl("daemon-reload"))
+			err = errors.Join(err, systemctl("stop", unitName), systemctl("disable", unitName),
+				removeUnitLink(), removeFile(unitPath), systemctl("daemon-reload"))
 		}
 		if linked {
 			_ = removeFile(cliPath)
@@ -377,11 +378,15 @@ func (i Installation) Authorize() (err error) {
 }
 
 func (i Installation) enableService() error {
-	if err := systemctl("enable", "--now", unitName); err != nil {
+	// Synology's 90080 systemd 219 requires separate enable and start calls.
+	if err := systemctl("enable", unitName); err != nil {
 		return err
 	}
 	if !exists(unitLink) || verifyUnitLink() != nil {
 		return errors.New("systemd did not create the expected startup link")
+	}
+	if err := systemctl("start", unitName); err != nil {
+		return fmt.Errorf("cannot start %s: %w", unitName, err)
 	}
 	for attempt := 0; attempt < 25; attempt++ {
 		if reply, e := Call(Request{Action: "status"}, nil); e == nil && reply.OK && reply.Installed && reply.Version == i.Version {

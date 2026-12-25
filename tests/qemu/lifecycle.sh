@@ -119,6 +119,13 @@ LOADER
     test ! -e /sys/module/wireguard
     mv -f /run/insmod "$loader"
     echo 'SYNOWG TEST kernel rejection returned nonzero and rolled back authorization'
+    touch /run/reject-helper-start
+    if /root/authorize authorize > /run/error 2>&1;then exit 1;fi
+    grep -q 'cannot start synowg-helper.service' /run/error
+    assert_absent
+    [[ ! -e /sys/module/wireguard && ! -e /usr/local/etc/synowg && ! -e /run/synowg ]]
+    rm /run/reject-helper-start
+    echo 'SYNOWG TEST systemd 219-style enable then failed start rolled back unit, module and data'
     : > /run/error
     # The lab is already UID 0. Exercise the exact release command with a local sudo fixture.
     sudo() { [[ $1 == /bin/sh && $2 == -eu && $# == 2 ]] && "$@"; }

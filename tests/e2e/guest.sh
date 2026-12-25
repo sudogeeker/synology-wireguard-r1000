@@ -34,7 +34,8 @@ if [[ $boot == fresh ]];then
     chown -R 103:103 "$pkg"
     SYNOPKG_PKG_STATUS=INSTALL package preinst
     SYNOPKG_PKG_STATUS=INSTALL package postinst
-    systemctl enable --now pkgctl-SynoWG.service
+    systemctl enable pkgctl-SynoWG.service
+    systemctl start pkgctl-SynoWG.service
 fi
 if [[ $boot != removed && $boot != pkgdisabled ]];then
     systemctl is-active --quiet pkgctl-SynoWG.service
@@ -69,7 +70,7 @@ if [[ $boot == fresh ]];then
 fi
 if [[ $boot == first ]];then
     expect recovery
-    old=$(systemctl show -p MainPID --value synowg-helper.service)
+    old=$(systemctl show -p MainPID synowg-helper.service)
     systemctl kill --kill-who=main --signal=SIGKILL synowg-helper.service
     sleep 1
     for _ in $(seq 1 50); do
@@ -77,7 +78,7 @@ if [[ $boot == first ]];then
         sleep 1
     done
     systemctl is-active --quiet synowg-helper.service
-    test "$old" != "$(systemctl show -p MainPID --value synowg-helper.service)"
+    test "$old" != "$(systemctl show -p MainPID synowg-helper.service)"
     echo 'SYNOWG TEST real systemd recovered helper'
 fi
 if [[ $boot == disabled ]];then
@@ -87,7 +88,8 @@ if [[ $boot == disabled ]];then
     echo 'SYNOWG TEST boot disabled, encrypted profile retained'
     expect package-stop
     /usr/local/bin/synowg --json status | grep -q '"enabled":true'
-    systemctl disable --now pkgctl-SynoWG.service
+    systemctl stop pkgctl-SynoWG.service
+    systemctl disable pkgctl-SynoWG.service
     echo 'SYNOWG TEST package disabled with authorized boot profile'
 fi
 if [[ $boot == pkgdisabled ]];then
@@ -97,7 +99,8 @@ if [[ $boot == pkgdisabled ]];then
     [[ ! -e /sys/class/net/wg0 && -s /usr/local/etc/synowg/wg0.sealed ]]
     echo 'SYNOWG TEST inactive package prevented recovery'
     expect package-start
-    systemctl enable --now pkgctl-SynoWG.service
+    systemctl enable pkgctl-SynoWG.service
+    systemctl start pkgctl-SynoWG.service
     systemctl start lab-web.service
     echo 'SYNOWG TEST package restarted'
     expect uninstall
@@ -107,7 +110,8 @@ if [[ $boot == pkgdisabled ]];then
     done
     if systemctl is-active --quiet synowg-helper.service;then exit 1;fi
     absent
-    systemctl disable --now pkgctl-SynoWG.service
+    systemctl stop pkgctl-SynoWG.service
+    systemctl disable pkgctl-SynoWG.service
     SYNOPKG_PKG_STATUS=UNINSTALL package preuninst
     SYNOPKG_PKG_STATUS=UNINSTALL package postuninst
     rm -rf "$pkg"

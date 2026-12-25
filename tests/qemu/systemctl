@@ -5,25 +5,32 @@ set -eu
 unit=/etc/systemd/system/synowg-helper.service
 wants=/etc/systemd/system/multi-user.target.wants/synowg-helper.service
 start() {
+    [ ! -e /run/reject-helper-start ] || exit 1
     if [ -e /run/helper.pid ] && kill -0 "$(cat /run/helper.pid)" 2>/dev/null; then
         return
     fi
     /usr/local/libexec/synowg/anchor supervise </dev/null >/dev/console 2>&1 &
     echo $! > /run/helper.pid
 }
+# The systemd 219 shipped as GPL source for DSM 90080 has no --now.
+case " $* " in *" --now "*) exit 2 ;; esac
 case $1 in
     daemon-reload) ;;
     is-active) test -f /run/pkg.active ;;
     enable)
         touch /volume/enabled
         if [ ! -L "$wants" ];then ln -s "$unit" "$wants";fi
-        if [ "$2" = --now ];then start;fi
         ;;
     start) start ;;
+    stop)
+        if [ -e /run/helper.pid ];then
+            kill "$(cat /run/helper.pid)"
+            rm -f /run/helper.pid
+        fi
+        ;;
     disable)
         rm -f /volume/enabled
         if [ ! -e /run/leave-wants ];then rm -f "$wants";fi
-        if [ "$2" = --now ] && [ -e /run/helper.pid ];then kill "$(cat /run/helper.pid)";fi
         ;;
     *) exit 2 ;;
 esac
