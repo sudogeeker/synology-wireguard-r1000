@@ -129,6 +129,7 @@ if [[ $phase != native ]]; then
         }
         previous 0001 2c4f1c9ac51304e379b8160e4c29bc0d21e1038f de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3
         previous 0002 22318bb77cae71367dcfd5fb7652aa87c169bb01 da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48
+        previous 0003 aa5ae4943b6252e8db76955920a0454131e9c02c a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1
         # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
         sysroot=$sdk/usr/local/sysroot/usr
         cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"
@@ -146,8 +147,8 @@ if [[ $phase != native ]]; then
         }' README.md > "$rd/root/online.sh"
         [[ $(wc -l < "$rd/root/online.sh") == 1 ]]
         grep -qF 'https://installer.test/SynoWG-install.sh' "$rd/root/online.sh"
-        sed -E 's|/bin/sh "[^"]+"|& --diagnose|' "$rd/root/online.sh" > "$rd/root/online-diagnose.sh"
-        grep -qF -- ' --diagnose' "$rd/root/online-diagnose.sh"
+        sed -E 's/ --upgrade-helper//;s|/bin/sh "[^"]+"|& --repair|' "$rd/root/online.sh" > "$rd/root/online-repair.sh"
+        grep -qF -- ' --repair' "$rd/root/online-repair.sh"
     elif [[ $phase == upgrade ]];then
         SOURCE_DATE_EPOCH=$(awk '/^export SOURCE_DATE_EPOCH/{print $4}' build/versions.mk)
         export SOURCE_DATE_EPOCH

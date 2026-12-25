@@ -6,12 +6,18 @@ export PATH
 umask 077
 fail() { echo "SynoWG：$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail '請使用 sudo /bin/sh install-synowg.sh'
-version=1.0.0-0003
+version=1.0.0-0004
 diagnose=no
-if [ "$#" -gt 0 ]; then
-    if [ "$#" -ne 1 ] || [ "$1" != --diagnose ]; then fail '僅接受 --diagnose'; fi
-    diagnose=yes
-fi
+upgrade=no
+update_prefix=
+[ "$#" -le 1 ] || fail '僅接受一個操作參數'
+case "${1-}" in
+    '') ;;
+    --diagnose) diagnose=yes ;;
+    --upgrade-helper) upgrade=yes ;;
+    --repair) upgrade=yes; diagnose=yes ;;
+    *) fail '僅接受 --diagnose、--upgrade-helper 或 --repair' ;;
+esac
 spk="SynoWG-r1000-DSM7.4-$version.spk"
 url="https://github.com/sudogeeker/synology-wireguard-r1000/releases/download/v$version"
 pkg=/var/packages/SynoWG
@@ -59,7 +65,7 @@ matches() {
         [ "$(field version "$pkg/INFO")" = "${1:-$version}" ]
 }
 previous() {
-    matches 1.0.0-0001 || matches 1.0.0-0002
+    matches 1.0.0-0001 || matches 1.0.0-0002 || matches 1.0.0-0003
 }
 # Invoked by the EXIT trap, including on a failed authorization.
 # shellcheck disable=SC2317
@@ -108,11 +114,18 @@ regular() {
     if [ ! -f "$1" ] || [ -L "$1" ]; then fail '管理程式檔案格式錯誤'; fi
 }
 check_previous() (
-    # Both previous releases shipped the same three executables.
     cd "$pkg/target"
     for item in ui/index.cgi bin/synowg-app-priv bin/synowg; do
         regular "$item"
     done
+    if matches 1.0.0-0003; then
+        sha256sum -c - <<'THIRD' || fail '已安裝的程式與 0003 發行檔不符，已停止更新'
+a561dc2fd86e28426a4d90559862d36f2b8d5dfc22ca922cadd9b3dfb24ff6a9  ui/index.cgi
+75d4fb8031a00275cd0591c187a2a45d5a957e8993d4fa96b4857e0086e2a8f1  bin/synowg-app-priv
+a88ac4b86f87ad68922bda8d4b811788118654a3fa78317a49c396d52df24be6  bin/synowg
+THIRD
+        exit 0
+    fi
     sha256sum -c - <<'PREVIOUS' || fail '已安裝的程式與 0001／0002 發行檔不符，已停止更新'
 b3a870ae65eca1bed296afd007baf8e1bfb92056a1b8fcfd57804aabd048e887  ui/index.cgi
 9a3990250d0b6cf413ca915fa60c868bf07421828b212e3c121f5043ba70e259  bin/synowg-app-priv
@@ -208,10 +221,36 @@ else
     fetch "$spk"
 fi
 verify "$spk"
+helper=/usr/local/libexec/synowg
+swu="SynoWG-r1000-$version.swu"
+existing=no
+switch_helper=no
 if [ "$diagnose" = yes ]; then
-    if ! active || [ ! -d /usr/local/libexec/synowg ] || [ ! -d "$pkg" ]; then
+    if ! active || [ ! -d "$helper" ] || [ ! -d "$pkg" ]; then
         fail '診斷更新僅適用已啟動且已授權的 SynoWG'
     fi
+fi
+if [ -e "$helper" ] || [ -L "$helper" ]; then
+    existing=yes
+    prior=$(readlink "$helper/current") || fail '既有管理工具版本不明'
+    case "$prior" in
+        "$version") ;;
+        1.0.0-0001|1.0.0-0003)
+            [ "$upgrade" = yes ] || fail '此版管理頁需要同步更新已簽章的管理工具，請使用 --repair'
+            if ! active || [ ! -S /run/synowg/local.sock ]; then fail '請先啟動套件及原管理服務'; fi
+            if [ "$bundled" = yes ]; then
+                [ -n "$update_prefix" ] || fail '此建置缺少管理工具的更新簽章'
+                printf '%s' "$update_prefix" | base64 -d > "$swu" || fail '更新簽章格式錯誤'
+            else
+                fetch "$swu"
+                verify "$swu"
+            fi
+            switch_helper=yes ;;
+        *) fail '管理工具版本不符，已停止更新' ;;
+    esac
+fi
+if [ "$diagnose" = yes ] && [ "$upgrade" = no ] && ! matches; then
+    fail '僅觀察已安裝的同版套件，升級請使用 --repair'
 fi
 if [ ! -e "$pkg" ] && [ ! -L "$pkg" ]; then
     run_pkg install "$work/$spk" || fail 'DSM 安裝失敗，請查看套件中心的提示'
@@ -242,28 +281,32 @@ fi
 active || fail 'DSM 套件尚未就緒'
 check_desktop
 check_portal
+if [ "$switch_helper" = yes ]; then
+    # Reconstruct the signed SWU from the pinned private copy. The original
+    # worker verifies the signature, platform, ABI digest and monotonic version.
+    if [ "$bundled" = yes ]; then cat synowg >> "$swu"; fi
+    echo "正在由原授權服務驗證簽章並更新管理工具 $prior → $version…"
+    ./synowg upgrade "$swu" 9<&- || fail '管理工具更新失敗，請核對原服務狀態'
+fi
+if [ "$existing" = yes ]; then
+    [ "$(readlink "$helper/current")" = "$version" ] || fail '管理工具尚未切換至目標版本'
+    regular "$helper/$version/synowg"
+    expected=$(sha256sum synowg)
+    echo "${expected%% *}  $helper/$version/synowg" | sha256sum -c - >/dev/null || fail '管理工具摘要不符'
+elif [ "$diagnose" = no ]; then
+    ./synowg authorize 9<&- || fail '管理元件授權失敗，請查看上方訊息後重試'
+    authorized=yes
+fi
 if [ "$diagnose" = yes ]; then
-    # The SPK update is complete. A denied browser request or interrupted
-    # observer cannot reverse the package state or change helper authorization.
+    # Observation starts after the update has committed. No profile data is printed.
     restore_start=no
     started=no
+    ./synowg preflight 9<&- >/dev/null || fail '核心相容性檢查未通過'
+    echo "SynoWG helper=$version preflight=ok"
     echo '管理頁路徑 /webman/3rdparty/SynoWG/index.cgi'
     ./synowg web-check 9<&-
     exit 0
 fi
-existing=no
-bootstrap=./synowg
-if [ -e /usr/local/libexec/synowg ]; then existing=yes; fi
-if [ "$existing" = yes ] && [ "$(readlink /usr/local/libexec/synowg/current)" = 1.0.0-0001 ]; then
-    # Retain the administrator-approved helper. Authenticate a private copy
-    # against its original pinned digest before its idempotent self-check.
-    cp /usr/local/libexec/synowg/1.0.0-0001/synowg prior-helper
-    echo 'fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1  prior-helper' | sha256sum -c - || fail '原管理工具驗證失敗'
-    chmod 700 prior-helper
-    bootstrap=./prior-helper
-fi
-"$bootstrap" authorize 9<&- || fail '管理元件授權失敗，請查看上方訊息後重試'
-if [ "$existing" = no ]; then authorized=yes; fi
 ./synowg preflight 9<&- || fail '核心相容性檢查未通過'
 echo '安裝及核心檢查完成。請重新載入 DSM，從主選單開啟 SynoWG。'
 echo '管理頁路徑 /webman/3rdparty/SynoWG/index.cgi'

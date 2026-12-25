@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html"
@@ -32,31 +34,43 @@ type handler struct {
 	completed wg.WebStage
 }
 
-func (h *handler) serveAsset(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Query().Get("asset")
-	switch name {
-	case "":
-		name = "index.html"
+// Only fixed, embedded code is allowed. A browser navigation and its normal
+// script/style subrequests cannot supply a DSM session-token header.
+func cspHash(asset string) string {
+	digest := sha256.Sum256([]byte(asset))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'"
+}
+
+func (h *handler) home(w http.ResponseWriter, access wg.CGIAccess, bootstrap bool) {
+	var release, checksum, command string
+	if access == wg.CGIAdmin {
+		release, checksum = version, digest
+		command = strings.ReplaceAll(ui.Authorize, "@DIGEST@", digest)
+	}
+	if bootstrap {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if err := json.NewEncoder(w).Encode(map[string]string{
+			"version": release, "digest": checksum, "command": command,
+		}); err != nil {
+			wg.WebCGIError.Report(2)
+			return
+		}
+	} else {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	case "app.js", "i18n.js":
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	case "app.css":
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	default:
-		http.NotFound(w, r)
-		return
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src "+
+			cspHash(ui.Messages)+" "+cspHash(ui.App)+"; style-src "+cspHash(ui.Style)+
+			"; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'")
+		page := strings.NewReplacer("@VERSION@", release, "@DIGEST@", checksum,
+			"@AUTHORIZE@", html.EscapeString(command), "@STYLE@", ui.Style,
+			"@MESSAGES@", ui.Messages, "@APP@", ui.App).Replace(ui.Index)
+		if _, err := io.WriteString(w, page); err != nil {
+			wg.WebCGIError.Report(2)
+			return
+		}
 	}
-	data, err := ui.Assets.ReadFile(name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	command := strings.ReplaceAll(ui.Authorize, "@DIGEST@", digest)
-	page := strings.NewReplacer("@VERSION@", version, "@DIGEST@", digest,
-		"@AUTHORIZE@", html.EscapeString(command)).Replace(string(data))
-	if _, err = io.WriteString(w, page); err != nil {
-		wg.WebCGIError.Report(2)
-	} else if name == "index.html" {
+	if access == wg.CGIChallenge {
+		h.completed = wg.WebChallenge
+	} else {
 		h.completed = wg.WebHome
 	}
 }
@@ -94,15 +108,21 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
-	headers.Set("Referrer-Policy", "same-origin")
-	headers.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'")
+	headers.Set("Referrer-Policy", "no-referrer")
+	headers.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; base-uri 'none'")
 	s := wg.CGISession()
-	if !wg.AuthenticateCGI(s) {
-		http.Error(w, "DSM administrator session required", 403)
+	access := wg.AuthenticateCGI(s)
+	bootstrap := r.URL.Query().Get("bootstrap") == "1"
+	if access == wg.CGIDenied || (access != wg.CGIAdmin && (bootstrap || r.Method != http.MethodGet)) {
+		http.Error(w, "DSM administrator session required", http.StatusForbidden)
 		return
 	}
 	if r.Method == http.MethodGet {
-		h.serveAsset(w, r)
+		if bootstrap && (s.Header != "1" || s.SynoToken == "") {
+			http.Error(w, "DSM administrator session required", http.StatusForbidden)
+			return
+		}
+		h.home(w, access, bootstrap)
 		return
 	}
 	if !s.SameOrigin() {
@@ -154,7 +174,9 @@ func main() {
 		wg.WebCGIError.Report(1)
 		os.Exit(1)
 	}
-	if h.completed != 0 {
+	if h.completed == wg.WebChallenge {
+		h.completed.Report(7)
+	} else if h.completed != 0 {
 		h.completed.Report(http.StatusOK)
 	}
 }

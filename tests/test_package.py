@@ -123,6 +123,18 @@ def check(tmp):
     assert base64.decodebytes(bundle) == first
     assert f"version={VERSION}\n".encode() in header
     assert b"--diagnose" in header and b"./synowg web-check" in header
+    assert b"--repair" in header and b'./synowg upgrade "$swu"' in header
+    prefix = re.search(rb"^update_prefix='([A-Za-z0-9+/=]+)'$", header, re.M)
+    if prefix:
+        signed = base64.b64decode(prefix.group(1), validate=True)
+        ko = sha256(payload["lib/modules/wireguard.ko"][0]).hexdigest()
+        expected = f"SynoWG-v1 r1000 {VERSION} {ko} {digest}\n".encode()
+        assert len(signed) == len(expected) + 64 and signed.startswith(expected)
+        (tmp / "header").write_bytes(expected)
+        (tmp / "signature").write_bytes(signed[-64:])
+        subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                        "-inkey", str(ROOT / "internal/synowg/release.pub"),
+                        "-in", str(tmp / "header"), "-sigfile", str(tmp / "signature")], check=True)
     for entry in ("bin/synowg", "ui/index.cgi", "bin/synowg-app-priv"):
         expected = sha256(payload[entry][0]).hexdigest()
         assert f"{expected}  {Path(entry).name}\n".encode() in header

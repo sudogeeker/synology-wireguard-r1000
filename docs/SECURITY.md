@@ -4,7 +4,7 @@
 
 | 範圍 | 本專案做法 | 實驗室驗證邊界 |
 | --- | --- | --- |
-| 套件權限 | `conf/privilege` 的 `defaults.run-as` 固定為 `package`。七個套件腳本都使用套件帳戶。`conf/resource` 是空物件。 | 測試用低權限 UID 執行實際 SPK 腳本。使用者已回報 0002 升級及啟動成功，實際 CGI 身分待驗。 |
+| 套件權限 | `conf/privilege` 的 `defaults.run-as` 固定為 `package`。七個套件腳本都使用套件帳戶。`conf/resource` 是空物件。 | 測試用低權限 UID 執行實際 SPK 腳本。使用者回報 0003 通過 CGI 非 root 檢查，實際帳戶待驗。 |
 | 介面入口 | `INFO` 使用 `dsmuidir="ui"`，`dsmappname` 與 `dsmapplaunchname` 指向 `org.sudogeeker.SynoWG`。`.url` 註冊同站的 `/webman/3rdparty/SynoWG/index.cgi`，`allUsers=false`。 | 在隔離目錄以低權限執行 DSM 7.4 SDK 的 `JSConfigParser`，檢查選單、CGI 和八種圖示。0002 實機回報兩個入口都指向預期網址，控制台未列出該應用程式，首頁遭遇通用錯誤頁。 |
 | 使用者認證 | 每個 CGI 請求使用 DSM `/usr/syno/synoman/webman/modules/authenticate.cgi`，再核對 `administrators` 與應用程式權限。 | 實驗室使用測試登入者、合成的權限資料及官方 7.4 SDK 讀取函式。正式 DSM 工作階段、Cookie、ACL 註冊及不同登入來源待驗。 |
 | 啟停 | 套件中心呼叫 `start-stop-status`。應用狀態包含當次開機 ID。管理工具另外查詢 `pkgctl-SynoWG.service` 與套件實體是否存在。 | 套件啟停腳本為實際發行版本。實驗室分別使用 systemctl 替身和 Debian systemd 搭配模擬套件單元。正式 DSM 的 unit 名稱、狀態、順序與停機期限待驗。 |
@@ -17,11 +17,21 @@ Synology 的正式規範要求低權限套件並提供資源工作者。已查�
 
 `allUsers=false` 控制桌面選單的管理員可見性。`authenticate.cgi` 提供已登入的帳戶名稱。[權限查詢程式](../tools/synowg-app-priv.c) 透過系統帳戶資料庫核對 `administrators` 群組與 DSM SDK 定義的 GID，然後用官方 7.4 toolkit 中 `synosdk/appprivilege.h` 的 `SLIBAppPrivRuleListByApp` 查詢固定應用程式名稱。只有成功查詢且此應用完全沒有規則時，使用預設的僅管理員政策。有規則時，`SLIBAppPrivUidPrivGet` 依登入者 UID、所有群組和來源 IP 判定權限。即使 DSM 授予普通使用者應用程式權限，仍須符合管理員條件。資料庫無法讀取、帳戶或群組不明、SDK 載入或查詢失敗都會拒絕。發行程式只查詢，權限由 DSM 管理。
 
+## DSM 驗證碼與首頁
+
+0003 的實機觀察為 `cgi_enter=1`、`dsm_exit=7`。DSM 公開文件描述了 `authenticate.cgi` 介面，沒有提供完整退出碼對照。同版本 DSM 上有其他套件在瀏覽器補送 `SynoToken` 後恢復的案例。[Synology 驗證介面](https://help.synology.com/developer-guide/integrate_dsm/web_authentication.html) · [同版 DSM 案例](https://github.com/jkijewski/denon-synology-vtuner/issues/4)
+
+首次 GET 帶 Cookie、未帶驗證標頭，且 DSM 驗證回傳 7 時，CGI 僅提供無設定、無操作資料和無授權指令的固定登入引導。頁面內嵌的 JavaScript 和 CSS 由 CSP 的 SHA-256 限定。匿名且無 Cookie 的請求直接被拒絕。登入引導沒有管理權限。
+
+瀏覽器向同源的 `/webman/login.cgi?enable_syno_token=yes` 取得該次 DSM 登入的驗證碼，將它保存在記憶體，透過 `X-SYNO-TOKEN` 送至同源的首頁資料 GET 及後續 POST。拒絕重新導向，避免把驗證碼帶往其他目的地。再次登入的敏感操作在送出前重新取得驗證碼。DSM 拒絕已帶碼的請求時，頁面清除管理狀態並要求重新登入。瀏覽器 URL、持久儲存、診斷及管理狀態都不含驗證碼。
+
+CGI 與 helper 分別以受限環境執行 `authenticate.cgi`，只在本機子程序的環境內組合 URL 編碼後的 `QUERY_STRING=SynoToken=…`。驗證碼長度及字元受限，丟棄瀏覽器的原始查詢字串。每次 DSM 驗證必須成功回傳有效帳戶，再通過管理員及應用程式權限檢查。瀏覽器取得驗證碼的端點仍需目標 DSM 驗收。
+
 ## 管理頁本機診斷
 
 測試版的診斷由管理員在本機明確啟動，最長 90 秒。觀察器以 root 持有的程式執行，使用獨立的 Unix socket `/run/synowg-web-check.sock`。CGI 核對觀察器 UID 為 0。觀察器用 `SO_PEERCRED` 核對來源，只接受 root、system、http 或 SynoWG 帳戶，並比對 `/proc/<pid>/exe` 與已安裝 CGI 的檔案身分。此清單只適用於傳送診斷事件，root 執行 CGI 仍會被拒絕。管理服務另行核對自己的呼叫端及 DSM 權限。
 
-事件長度固定三個位元組，包含一個階段代碼與一個帶正負號的 16 位元數值。顯示文字來自觀察器內建清單。驗證程式的錯誤輸出直接丟棄，帳戶、網址、位址、Cookie、請求、金鑰及原始錯誤都不進入診斷資料。這些事件只供本機終端機查看，無持久日誌、網路監聽埠或管理動作。觀察器正常結束、逾時或接到 INT、TERM、HUP 時會關閉並移除 socket。各事件之間不傳遞身分識別資訊，請逐一測試。[結果代碼](INSTALL.md#0003-管理頁診斷)
+事件長度固定三個位元組，包含一個階段代碼與一個帶正負號的 16 位元數值。顯示文字來自觀察器內建清單。驗證程式的錯誤輸出直接丟棄，帳戶、網址、位址、Cookie、請求、金鑰及原始錯誤都不進入診斷資料。這些事件只供本機終端機查看，無持久日誌、網路監聽埠或管理動作。觀察器正常結束、逾時或接到 INT、TERM、HUP 時會關閉並移除 socket。各事件之間不傳遞身分識別資訊，請逐一測試。[結果代碼](INSTALL.md#0004-管理頁修復)
 
 ## 管理員額外授權的部分
 
@@ -43,7 +53,7 @@ Synology 的正式規範要求低權限套件並提供資源工作者。已查�
 
 ## 每次操作的授權與驗證
 
-1. DSM 以套件或 Web 帳戶執行 `index.cgi`。CGI 會拒絕以 root 執行。畫面和靜態資產也需通過登入驗證。所有操作使用同來源 POST、自訂 `X-SynoWG: 1` 標頭、固定內容格式和長度上限。回應設有 CSP 與 `Cache-Control: no-store`。
+1. DSM 以套件或 Web 帳戶執行 `index.cgi`。CGI 會拒絕以 root 執行。管理頁初始化資料和管理操作都需通過登入驗證。所有操作使用同來源 POST、自訂 `X-SynoWG: 1` 標頭、固定內容格式和長度上限。回應設有 CSP 與 `Cache-Control: no-store`。
 2. CGI 透過本機 socket 呼叫 helper。連線雙方都以 `SO_PEERCRED` 核對對端。通訊端檔案允許 DSM Web 與套件帳戶連線，伺服器在讀請求前先拒絕其他一般 UID。root CLI 直接以本機 UID 驗證。一般使用者即使知道路徑也無法自行宣稱為管理員。
 3. 非 root 操作須來自 `http` 或 `SynoWG`。helper 以該低權限 UID 再呼叫 DSM 認證程序，並用自己受 root 管理的權限查詢程式再次核對群組與應用政策。唯一的無會話例外是套件 UID 的固定啟停通知，啟動仍須由 DSM 的系統服務狀態證實。
 4. 備份、還原、刪除、更新、管理工具回滾及撤銷要求同一位管理員在五分鐘內用另一個有效 DSM 登入再次執行相同操作。待核准資料只保留會話識別摘要、操作指紋與期限，操作綁定設定修訂識別碼或更新檔摘要。DSM 負責密碼與 MFA。此處檢查同一帳戶兩個相異的有效登入 ID，密碼或第二因子的實際驗證時間仍取決於 DSM。

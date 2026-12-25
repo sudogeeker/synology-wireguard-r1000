@@ -3,7 +3,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := build
 .DELETE_ON_ERROR:
 .NOTPARALLEL:
-.PHONY: build test test-linux test-qemu test-e2e lab-kernel package release clean distclean verify-source
+.PHONY: build test test-linux test-qemu test-e2e lab-kernel package sign-update release clean distclean verify-source
 
 GOFLAGS := -trimpath -buildvcs=false
 LDFLAGS := -s -w -buildid= -X main.version=$(HELPER_VERSION)
@@ -41,6 +41,9 @@ test-e2e: lab-kernel
 
 package: build
 	python3 scripts/package.py "$(VERSION)"
+
+sign-update: build
+	python3 scripts/release.py "$(VERSION)" --helper-version "$(HELPER_VERSION)" --key "$(SIGNING_KEY)" --sign-update
 
 release: build
 	python3 scripts/release.py "$(VERSION)" --helper-version "$(HELPER_VERSION)" --key "$(SIGNING_KEY)"

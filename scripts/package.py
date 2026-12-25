@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/out"
 PKG = ROOT / "package"
+UPDATE_PROOF = ROOT / "build/helper-update.txt"
 EPOCH = int(os.environ["SOURCE_DATE_EPOCH"])
 
 
@@ -81,6 +82,26 @@ def make_spk(version):
     return archive(outer, "w")
 
 
+def update_header(version, helper_digest, module):
+    ko_digest = sha256(module.read_bytes()).hexdigest()
+    return f"SynoWG-v1 r1000 {version} {ko_digest} {helper_digest}\n".encode("ascii")
+
+
+def update_prefix(version, helper_digest):
+    """Allow the installer to reconstruct an exact signed SWU without duplicating the executable."""
+    if not UPDATE_PROOF.exists():
+        return b""
+    header = update_header(version, helper_digest, OUT / "wireguard.ko")
+    proof = UPDATE_PROOF.read_bytes()
+    if not proof.startswith(header):
+        # A local development build can install fresh, but cannot update an authorized worker.
+        return b""
+    signature = base64.b64decode(proof[len(header):].strip(), validate=True)
+    if len(signature) != 64:
+        raise ValueError("invalid helper update signature size")
+    return header + signature
+
+
 def installer(version, spk, helper_digest):
     """Bind the offline installer to this SPK and its independently installed helper."""
     template = (ROOT / "install-synowg.sh").read_text()
@@ -94,6 +115,9 @@ def installer(version, spk, helper_digest):
                 f"{sha256((OUT / 'index.cgi').read_bytes()).hexdigest()}  index.cgi\n"
                 f"{sha256((OUT / 'synowg-app-priv').read_bytes()).hexdigest()}  synowg-app-priv\n"
                 "DIGESTS\n")
+    prefix = update_prefix(version, helper_digest)
+    if prefix:
+        manifest += "update_prefix='" + base64.b64encode(prefix).decode("ascii") + "'\n"
     header = template.replace("bundled=no\n", manifest).rstrip() + "\n__SYNOWG_SPK__\n"
     return header.encode() + base64.encodebytes(payload)
 

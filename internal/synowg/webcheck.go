@@ -44,6 +44,8 @@ const (
 	WebOrigin
 	WebHelper
 	WebStatus
+	webToken
+	WebChallenge
 )
 
 var webLabels = [...]string{
@@ -71,6 +73,8 @@ var webLabels = [...]string{
 	WebOrigin:     "origin",
 	WebHelper:     "helper",
 	WebStatus:     "status",
+	webToken:      "env_token",
+	WebChallenge:  "challenge",
 }
 
 // Report is best-effort. A missing or busy observer cannot affect authorization.
@@ -170,6 +174,8 @@ func WatchWeb() error {
 		switch stage {
 		case WebEntered:
 			entered = true
+		case WebChallenge:
+			home = false
 		case WebHome:
 			home = result == 200
 		case WebStatus:

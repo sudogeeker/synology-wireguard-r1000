@@ -4,21 +4,21 @@
 
 在 **Synology DS723+** 上用 Linux 核心執行 WireGuard，從 DSM 主選單或 `synowg` 管理多條隧道。預設由 NAS 主動連到既有公網 WireGuard 伺服器。NAS 沿用 DSM 的預設閘道及 DNS，只加入經核對的分流路由。選用的 IPv4 Gateway 可將指定來源轉送至直連 LAN，並選擇是否做 NAT。
 
-**已知問題**　DS723+、DSM 7.4.1-90080 Update 2 上，0002 的主選單與套件中心已能開啟正確網址，登入管理員仍看到 DSM 通用錯誤頁。匿名請求的 403 只證明匿名存取遭拒。已登入請求的 HTTP 狀態與失敗位置仍待確認。[實機回報與測試報告](docs/TEST-REPORT.md)
-
-**0003 管理頁診斷測試版**　供已安裝及授權的隔離測試 NAS 使用。執行一次診斷，在 90 秒內從 DSM 開啟 SynoWG，即可在本機查看固定階段和數字結果。測試版沿用 DSM 登入、管理員與應用程式權限檢查。正式 DS723+ 上的管理頁仍待驗證。[診斷指令與結果](docs/INSTALL.md#0003-管理頁診斷) · [驗收清單](docs/ACCEPTANCE.md)
+**1.0.0-0004 管理頁修正**　DS723+ 使用者回報 0003 的 CGI 已執行，DSM 驗證程式回傳 `7`。0004 支援由瀏覽器同源取得 `SynoToken`，管理頁與本機管理服務各自驗證 DSM 會話、管理員及應用程式權限。DSM 7.4.1-90080 Update 2 的實機結果仍待確認。[實機回報與隔離測試](docs/TEST-REPORT.md) · [驗收清單](docs/ACCEPTANCE.md)
 
 ## 一鍵安裝
 
-**以下指令固定安裝 0002，供新安裝或從 0001 更新。** 已安裝 0002 且遇到管理頁問題時，請直接參閱上方診斷說明。用 DSM 管理員帳號從 LAN 透過 SSH 登入測試 NAS，貼上這一行並按 Enter。若 `sudo` 提示密碼，輸入該管理員的密碼。更新時套件會短暫停用，保留現有授權和加密設定。
+已有 0001、0002 或 0003 且想在升級後立即確認管理頁時，使用[一行修復與驗證](docs/INSTALL.md#0004-管理頁修復)。以下指令用於新安裝或直接升級。兩種指令都包含明確的本機管理工具授權。套件更新期間受管隧道可能短暫中斷。
+
+從 LAN 以 DSM 管理員登入測試 NAS，複製整行執行。若 `sudo` 提示密碼，在 NAS 終端機輸入。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/22318bb77cae71367dcfd5fb7652aa87c169bb01/SynoWG-install.sh; echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  $f" | sha256sum -c -; /bin/sh "$f"'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
 
-NAS 會經 HTTPS 匿名下載、核對 SHA-256、安裝或更新 SPK，檢查 DSM 桌面連結、Web 帳戶權限、圖示及管理頁，再核對本機 root 管理服務與核心介面。這版會顯示 `SPK=1.0.0-0002` 和 `helper=1.0.0-0001`。看到「安裝及核心檢查完成」後重新整理管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 開啟。也可在同一個 DSM 網址和連接埠使用完整路徑 `/webman/3rdparty/SynoWG/index.cgi`。[入口診斷](docs/INSTALL.md#桌面入口檢查)
+NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0004 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 

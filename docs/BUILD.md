@@ -51,9 +51,9 @@ make package
 
 ## 隔離測試
 
-打包後執行 `sudo bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0003.spk`，使用官方 7.4 SDK 建置測試程式。測試在獨立的 chroot 內以 UID 102 呼叫 `JSConfigParser`，套件檔案由 UID 103 持有。先驗證嚴格 umask 下的封裝，再限制測試副本的 `ui` 目錄，確認解析器確實能重現入口消失。測試程式和 SDK 函式庫只供建置機使用。
+打包後執行 `sudo bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0004.spk`，使用官方 7.4 SDK 建置測試程式。測試在獨立的 chroot 內以 UID 102 呼叫 `JSConfigParser`，套件檔案由 UID 103 持有。先驗證嚴格 umask 下的封裝，再限制測試副本的 `ui` 目錄，確認解析器確實能重現入口消失。測試程式和 SDK 函式庫只供建置機使用。
 
-單獨重現 DSM 通用錯誤頁時，先執行 `make lab-kernel`，再執行 `bash tests/qemu/suite.sh installer`。測試使用固定摘要的 0001、0002 單檔安裝器及本次打包結果。無網卡客體內的 nginx 只監聽 loopback，透過低權限 SCGI 測試程式執行 SPK 的 CGI。測試用 nginx 的版本和摘要見 [nginx.lock](../tests/qemu/nginx.lock)。DSM 的 synoscgi、登入會話和套件管理由測試環境模擬。
+單獨重現 DSM 通用錯誤頁時，先執行 `make lab-kernel`，再執行 `bash tests/qemu/suite.sh installer`。測試使用固定摘要的 0001、0002、0003 單檔安裝器及本次打包結果。無網卡客體內的 nginx 只監聽 loopback，透過低權限 SCGI 測試程式執行 SPK 的 CGI。測試用 nginx 的版本和摘要見 [nginx.lock](../tests/qemu/nginx.lock)。DSM 的 synoscgi、登入會話和套件管理由測試環境模擬。
 
 一般 Linux 測試需主機核心已有 WireGuard 與 Netfilter 支援，可使用 mount、PID 及 network namespace。完整實驗室另需 QEMU system x86、處理 cpio 與 ext4 的工具、GCC 12、Node.js、npm 及 Chromium 相容瀏覽器。以下示範 x86_64 的套件名稱。ARM64 請另外安裝 `gcc-12-x86-64-linux-gnu`、`binutils-x86-64-linux-gnu` 和 `qemu-user`。
 
@@ -77,6 +77,8 @@ gh workflow run ci.yml --ref main -f lab=true
 ```
 
 正式發行以已提交且乾淨的 Git 工作目錄為準。管理工具內嵌的發行信任根是 [release.pub](../internal/synowg/release.pub)。專案維護者使用與公鑰配對的倉庫外私鑰，檔案權限應為 `0600` 或 `0400`。自行維護不同信任根時，先核對及提交自己的公鑰，再執行完整的編譯、驗收與初始化。
+
+先執行 `make sign-update SIGNING_KEY=/secure/offline/synowg-release.pem`。檢查並提交產生的 `build/helper-update.txt` 及對應原始碼後再簽署整份發行。此文字檔只含公開的更新標頭與 Ed25519 簽章。`make package` 在編譯結果吻合時將簽章與標頭內嵌到單檔安裝器。安裝器將其與經驗證的程式副本組合，得到與 `.swu` 一致的位元組，交由原服務驗簽。本機修改導致摘要不符時仍可打包並在獨立客體全新安裝。從舊版授權升級的實驗需要匹配的公開簽章。
 
 ```sh
 make release SIGNING_KEY=/secure/offline/synowg-release.pem

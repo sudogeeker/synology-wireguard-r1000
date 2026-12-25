@@ -1,6 +1,6 @@
-VERSION := 1.0.0-0003
-# New installations only. Desktop updates retain the independently authorized helper.
-HELPER_VERSION := 1.0.0-0003
+VERSION := 1.0.0-0004
+# Existing helpers require an independently signed update and explicit approval.
+HELPER_VERSION := 1.0.0-0004
 export SOURCE_DATE_EPOCH := 1771885467
 export GOTOOLCHAIN := go1.26.12
 export CGO_ENABLED := 0

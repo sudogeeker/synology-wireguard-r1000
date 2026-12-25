@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,22 +20,27 @@ import (
 
 const authenticateCGI = "/usr/syno/synoman/webman/modules/authenticate.cgi"
 
+// DSM issues opaque tokens. Exclude control bytes, whitespace and joined headers.
+var synoTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{1,512}$`)
+
 type Session struct {
-	Cookie string
-	Remote string
-	Server string
-	Port   string
-	Host   string
-	Agent  string
-	Origin string
-	HTTPS  bool
-	Header string
-	Method string
+	Cookie    string
+	SynoToken string `json:",omitempty"`
+	Remote    string
+	Server    string
+	Port      string
+	Host      string
+	Agent     string
+	Origin    string
+	HTTPS     bool
+	Header    string
+	Method    string
 }
 
 func CGISession() *Session {
 	return &Session{
-		Cookie: os.Getenv("HTTP_COOKIE"), Remote: os.Getenv("REMOTE_ADDR"),
+		SynoToken: os.Getenv("HTTP_X_SYNO_TOKEN"),
+		Cookie:    os.Getenv("HTTP_COOKIE"), Remote: os.Getenv("REMOTE_ADDR"),
 		Server: os.Getenv("SERVER_ADDR"), Port: os.Getenv("SERVER_PORT"), Host: os.Getenv("HTTP_HOST"),
 		Agent: os.Getenv("HTTP_USER_AGENT"), Origin: os.Getenv("HTTP_ORIGIN"),
 		HTTPS:  os.Getenv("HTTPS") == "on" || os.Getenv("REQUEST_SCHEME") == "https",
@@ -89,12 +95,21 @@ func (s *Session) env() ([]string, *authFailure) {
 	if s.HTTPS {
 		scheme, tls = "https", "on"
 	}
-	return []string{
+	env := []string{
 		"PATH=" + systemPath, "LC_ALL=C", "REQUEST_METHOD=GET", "GATEWAY_INTERFACE=CGI/1.1",
 		"HTTP_COOKIE=" + s.Cookie, "HTTP_USER_AGENT=" + s.Agent, "REMOTE_ADDR=" + s.Remote,
 		"SERVER_ADDR=" + s.Server, "SERVER_PORT=" + s.Port, "HTTP_HOST=" + s.Host, "HTTPS=" + tls,
 		"REQUEST_SCHEME=" + scheme, "SCRIPT_NAME=/webman/3rdparty/SynoWG/index.cgi",
-	}, nil
+	}
+	if s.SynoToken != "" {
+		if !synoTokenPattern.MatchString(s.SynoToken) {
+			return nil, &authFailure{webToken, 2}
+		}
+		// Only the local child sees this query. Never pass the browser's raw query.
+		env = append(env, "HTTP_X_SYNO_TOKEN="+s.SynoToken,
+			"QUERY_STRING=SynoToken="+url.QueryEscape(s.SynoToken))
+	}
+	return env, nil
 }
 
 func invalidField(stage WebStage, value string) *authFailure {
@@ -170,23 +185,36 @@ func authenticate(s *Session, cred *syscall.Credential, bin string) (string, *au
 	return user, nil
 }
 
-// A package CGI checks DSM access even when the administrator has not installed the helper yet.
-func AuthenticateCGI(s *Session) bool {
+type CGIAccess int
+
+const (
+	CGIDenied CGIAccess = iota
+	CGIChallenge
+	CGIAdmin
+)
+
+// DSM can require a token that a top-level browser navigation cannot supply.
+// The challenge is only a request to load the inert sign-in shell. Neither
+// the authenticated bootstrap nor an API operation accepts it as a login.
+func AuthenticateCGI(s *Session) CGIAccess {
 	if os.Geteuid() == 0 {
 		webRoot.Report(0)
-		return false
+		return CGIDenied
 	}
 	path, err := os.Executable()
 	if err != nil {
 		webExecutable.Report(1)
-		return false
+		return CGIDenied
 	}
 	_, failure := authenticate(s, nil, filepath.Join(filepath.Dir(path), "..", "bin"))
 	if failure != nil {
+		if failure.stage == webDSMExit && failure.code == 7 && s.Method == "GET" && s.SynoToken == "" && s.Header == "" {
+			return CGIChallenge
+		}
 		failure.stage.Report(failure.code)
-		return false
+		return CGIDenied
 	}
-	return true
+	return CGIAdmin
 }
 
 func account(user string) (uint32, bool) {

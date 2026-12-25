@@ -69,6 +69,11 @@ const messages = {
   logEmpty: ["目前沒有事件","暂无事件","No events yet"],
   manage: ["管理工具","管理工具","Helper"],
   session: ["請以有應用程式權限的 DSM 管理員重新登入。","请使用有应用程序权限的 DSM 管理员重新登录。","Sign in again with a DSM administrator account that has application access."],
+  signInFailed: [
+    "無法取得 DSM 登入驗證碼。請在同一個 DSM 網址重新登入管理員帳戶，然後重新開啟 SynoWG。",
+    "无法获取 DSM 登录验证码。请在同一个 DSM 地址重新登录管理员账户，然后重新打开 SynoWG。",
+    "DSM session verification failed. Sign in as an administrator at the same DSM address and reopen SynoWG."
+  ],
   again: [
     "請登出並重新登入同一個 DSM 管理員帳戶，在五分鐘內重複剛才的操作完成驗證。",
     "请退出并重新登录同一个 DSM 管理员帐户，在五分钟内重复刚才的操作完成验证。",

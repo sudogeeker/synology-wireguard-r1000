@@ -96,7 +96,20 @@ mimetype.assign = ( ".html" => "text/html", ".png" => "image/png" )
 EOF
 install -m 0755 tests/e2e/init.sh "$rd/lab-init"
 install -m 0755 tests/e2e/guest.sh "$rd/lab-guest"
-mkdir -p "$rd/srv"
+mkdir -p "$rd/srv/webman"
+touch "$rd/synowg-token-required"
+cat > "$rd/srv/webman/login.cgi" <<'EOF'
+#!/bin/sh
+set -eu
+[ -e /synowg-lab ] && [ "$REQUEST_METHOD" = GET ] && [ "$QUERY_STRING" = enable_syno_token=yes ] || exit 1
+printf 'Content-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+case "${HTTP_COOKIE:-}" in
+    id=test-admin-a|id=test-admin-b|id=test-user|id=test-denied)
+        printf '{"success":true,"SynoToken":"synthetic-token-%s+/="}' "${HTTP_COOKIE##*-}" ;;
+    *) printf '{"success":false}' ;;
+esac
+EOF
+chmod 0755 "$rd/srv/webman/login.cgi"
 head -c 65536 /dev/urandom > "$rd/srv/download.bin"
 sha256sum "$rd/srv/download.bin" | cut -d' ' -f1 > "$work/download.sha256"
 chmod 0644 "$rd/srv/download.bin" "$rd/lab-keys/nas.crt"

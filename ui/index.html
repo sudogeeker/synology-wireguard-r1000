@@ -5,9 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>SynoWG · WireGuard</title>
   <link rel="icon" type="image/png" href="images/icon_64.png">
-  <link rel="stylesheet" href="index.cgi?asset=app.css">
-  <script defer src="index.cgi?asset=i18n.js"></script>
-  <script defer src="index.cgi?asset=app.js"></script>
+  <style>@STYLE@</style>
 </head>
 <body data-version="@VERSION@" data-digest="@DIGEST@">
   <template id="bootstrap">@AUTHORIZE@</template>
@@ -22,8 +20,10 @@
       </select>
     </div>
   </header>
-  <main id="main" aria-busy="true"></main>
+  <main id="main" aria-busy="true">SynoWG…</main>
   <dialog id="dialog"></dialog>
   <div id="notice" role="status" aria-live="polite" hidden></div>
+  <script>@MESSAGES@</script>
+  <script>@APP@</script>
 </body>
 </html>

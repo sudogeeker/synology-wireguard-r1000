@@ -6,6 +6,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -23,6 +25,11 @@ func TestWebEnvironment(t *testing.T) {
 	}{
 		{func(s *Session) { s.Cookie = "" }, webCookie, 1},
 		{func(s *Session) { s.Cookie += "\n" }, webCookie, 2},
+		{func(s *Session) { s.SynoToken = "joined,header" }, webToken, 2},
+		{func(s *Session) { s.SynoToken = "first\r\nother" }, webToken, 2},
+		{func(s *Session) { s.SynoToken = "bad\x00field" }, webToken, 2},
+		{func(s *Session) { s.SynoToken = "bad&field=yes" }, webToken, 2},
+		{func(s *Session) { s.SynoToken = strings.Repeat("x", 513) }, webToken, 2},
 		{func(s *Session) { s.Agent = "bad\r" }, webAgent, 2},
 		{func(s *Session) { s.Host = "bad\x00" }, webHost, 2},
 		{func(s *Session) { s.Remote = "" }, webRemote, 1},
@@ -44,6 +51,29 @@ func TestWebEnvironment(t *testing.T) {
 	cancel()
 	if f := commandFailure(ctx, errors.New("private error"), webDSMExec, webDSMExit); f.stage != webDSMExec || f.code != int(syscall.ETIMEDOUT) {
 		t.Fatal("timeout misclassified")
+	}
+}
+
+func TestDSMTokenTransport(t *testing.T) {
+	t.Setenv("HTTP_COOKIE", "id=synthetic")
+	t.Setenv("REMOTE_ADDR", "192.0.2.5")
+	t.Setenv("SERVER_ADDR", "192.0.2.1")
+	t.Setenv("SERVER_PORT", "5001")
+	t.Setenv("HTTP_X_SYNO_TOKEN", "fixture+/=._-")
+	t.Setenv("QUERY_STRING", "unexpected=1&SynoToken=ignored")
+	s := CGISession()
+	env, failure := s.env()
+	if failure != nil || !slices.Contains(env, "HTTP_X_SYNO_TOKEN=fixture+/=._-") ||
+		!slices.Contains(env, "QUERY_STRING=SynoToken=fixture%2B%2F%3D._-") {
+		t.Fatal("DSM child did not receive the encoded token")
+	}
+	if strings.Contains(strings.Join(env, "\n"), "ignored") {
+		t.Fatal("caller query forwarded to DSM")
+	}
+	s.SynoToken = ""
+	env, failure = s.env()
+	if failure != nil || strings.Contains(strings.Join(env, "\n"), "QUERY_STRING=") {
+		t.Fatal("DSM query constructed without a token")
 	}
 }
 

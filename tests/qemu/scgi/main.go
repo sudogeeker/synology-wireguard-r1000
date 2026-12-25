@@ -37,7 +37,7 @@ func serve(conn net.Conn) {
 		switch name {
 		case "REQUEST_METHOD", "REQUEST_URI", "SERVER_PROTOCOL", "SERVER_ADDR", "SERVER_PORT",
 			"REMOTE_ADDR", "HTTPS", "HTTP_COOKIE", "HTTP_HOST", "HTTP_ORIGIN", "HTTP_USER_AGENT",
-			"HTTP_X_SYNOWG", "CONTENT_TYPE":
+			"HTTP_X_SYNOWG", "HTTP_X_SYNO_TOKEN", "QUERY_STRING", "CONTENT_TYPE":
 		case "CONTENT_LENGTH":
 			n, err := strconv.ParseUint(value, 10, 17)
 			if err != nil {

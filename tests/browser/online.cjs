@@ -36,19 +36,57 @@ async function exercise() {
         page.setDefaultTimeout(40000);
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
+        let logins = 0;
+        let bootstraps = 0;
+        let posts = 0;
+        page.on("request", request => {
+            const url = new URL(request.url());
+            const headers = request.headers();
+            if (url.href.includes("synthetic-token") || /synotoken=/i.test(url.search)) errors.push("token in URL");
+            if (url.pathname === "/webman/login.cgi") {
+                logins++;
+                if (url.search !== "?enable_syno_token=yes" || headers["x-syno-token"]) errors.push("login request");
+                return;
+            }
+            if (url.pathname !== new URL(app).pathname) return;
+            if (url.search === "?bootstrap=1") bootstraps++;
+            else if (request.method() === "POST") posts++;
+            else return;
+            if (headers["x-synowg"] !== "1" || !headers["x-syno-token"]) errors.push("missing DSM header");
+        });
         const button = (name, scope = page) => scope.getByRole("button", {name, exact: true});
         const input = name => page.locator('dialog [name="' + name + '"]');
         const boot = page.getByRole("checkbox", {name: "Start at boot"});
         if (stage === "fresh") {
             assert.equal((await context.request.get(app)).status(), 403);
-            await login("test-user");
-            assert.equal((await context.request.get(app)).status(), 403);
-            await login("test-denied");
-            assert.equal((await context.request.get(app)).status(), 403);
+            for (const identity of ["test-user", "test-denied"]) {
+                await login(identity);
+                await page.goto(app);
+                await page.getByText(/Sign in again with a DSM administrator/).waitFor();
+                assert.equal(await page.locator("main button, nav button, main pre").count(), 0);
+            }
+            await login("test-admin-a");
+            await page.route("**/webman/login.cgi?*", route =>
+                route.fulfill({contentType:"application/json", body:'{"success":false}'}), {times:1});
+            await page.goto(app);
+            await page.getByText(/DSM session verification failed/).waitFor();
+            assert.equal(posts, 0);
+            assert.equal(bootstraps, 2);
+            console.log("SYNOWG TEST anonymous, non-admin, denied ACL and absent DSM token rejected before any status call");
         }
+        logins = bootstraps = 0;
         await login("test-admin-a");
         const response = await page.goto(app);
         assert.equal(response.status(), 200);
+        const shell = await response.text();
+        assert.ok(!shell.includes("sudo /bin/sh") && !shell.includes("synthetic-token") && !shell.includes("master.key"));
+        await page.waitForSelector('main[aria-busy="false"]');
+        assert.equal(logins, 1);
+        assert.equal(bootstraps, 1);
+        assert.ok(posts > 0);
+        assert.ok(await page.evaluate(() => ![document.documentElement.outerHTML, JSON.stringify(localStorage),
+            JSON.stringify(sessionStorage), document.cookie].some(s => s.includes("synthetic-token"))));
+        console.log("SYNOWG TEST HTTPS DSM challenge, token-bearing home and status succeeded");
         if (stage === "fresh") {
             await page.getByRole("heading", {name: "Initialize WireGuard"}).waitFor();
             assert.equal(await page.locator(".setup pre").nth(1).innerText(),

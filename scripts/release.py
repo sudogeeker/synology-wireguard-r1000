@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sign compatible local helper updates and assemble a draft release."""
 import argparse
+import base64
 import gzip
 from hashlib import sha256
 from io import BytesIO
@@ -13,7 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from package import EPOCH, ROOT, package, sums
+from package import EPOCH, OUT, ROOT, UPDATE_PROOF, package, sums, update_header, update_prefix
 
 
 PUBLIC = ROOT / "internal/synowg/release.pub"
@@ -43,13 +44,19 @@ def sign(data, key, public):
 def update(version, binary, module, key, public=PUBLIC):
     if not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}-[0-9]{4}", version):
         raise ValueError("invalid helper version")
-    ko_digest = sha256(module.read_bytes()).hexdigest()
     exe = binary.read_bytes()
-    header = f"SynoWG-v1 r1000 {version} {ko_digest} {sha256(exe).hexdigest()}\n".encode("ascii")
+    header = update_header(version, sha256(exe).hexdigest(), module)
     data = header + sign(header, key, public) + exe
     if len(data) > 16 << 20:
         raise ValueError("helper update exceeds size limit")
     return data
+
+
+def sign_update(version, key):
+    digest = sha256((OUT / "synowg").read_bytes()).hexdigest()
+    header = update_header(version, digest, OUT / "wireguard.ko")
+    signature = sign(header, key, PUBLIC)
+    UPDATE_PROOF.write_bytes(header + base64.b64encode(signature) + b"\n")
 
 
 def source(version, commit, stage):
@@ -88,6 +95,9 @@ def release(version, key, helper_version):
         installer = (stage / "SynoWG-install.sh").read_bytes()
         (stage / "SynoWG-install.sh.sig").write_bytes(sign(installer, key, PUBLIC))
         swu = update(helper_version, stage / "synowg", stage / "wireguard.ko", key)
+        exe = (stage / "synowg").read_bytes()
+        if update_prefix(version, sha256(exe).hexdigest()) + exe != swu:
+            raise ValueError("run make sign-update and commit the matching public update proof")
         (stage / f"SynoWG-r1000-{helper_version}.swu").write_bytes(swu)
         source(version, commit, stage)
         shutil.copy(ROOT / "docs/TEST-REPORT.md", stage / "TEST-REPORT.md")
@@ -105,5 +115,9 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("--helper-version", required=True)
     parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--sign-update", action="store_true")
     args = parser.parse_args()
-    release(args.version, args.key.absolute(), args.helper_version)
+    if args.sign_update:
+        sign_update(args.helper_version, args.key.absolute())
+    else:
+        release(args.version, args.key.absolute(), args.helper_version)

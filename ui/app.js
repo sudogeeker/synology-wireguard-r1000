@@ -4,7 +4,7 @@ const menu = document.querySelector("#actions");
 const language = document.querySelector("#language");
 const dialog = document.querySelector("#dialog");
 const notice = document.querySelector("#notice");
-const { version, digest } = document.body.dataset;
+let bootstrap = null;
 const repository = "https://github.com/sudogeeker/synology-wireguard-r1000";
 const preferred = navigator.language.toLowerCase();
 const guess = /^zh-(tw|hk|mo|hant)/.test(preferred) ? "zh-Hant" : preferred.startsWith("zh") ? "zh-Hans" : "en";
@@ -77,23 +77,92 @@ async function copy(content) {
   }
 }
 
+function expire(message) {
+  expired = true;
+  bootstrap = null;
+  notice.hidden = true;
+  notice.replaceChildren();
+  dialog.close();
+  dialog.replaceChildren();
+  state = null;
+  menu.replaceChildren();
+  main.replaceChildren(box("notice error", message));
+  main.setAttribute("aria-busy", "false");
+  throw new Error(message);
+}
+
+// Keep DSM's token in this closure. Only the two fixed same-origin CGI
+// endpoints participate. A failed operation is never replayed.
+const dsm = (() => {
+  const options = {mode:"same-origin", credentials:"same-origin", cache:"no-store", redirect:"error"};
+  const secondLogin = new Set(["backup", "restore", "upgrade", "helper-rollback", "revoke", "remove"]);
+  let token = "";
+
+  async function getToken() {
+    try {
+      const response = await fetch("/webman/login.cgi?enable_syno_token=yes", {
+        ...options, referrerPolicy:"no-referrer", signal:AbortSignal.timeout(10000)
+      });
+      if (response.ok) {
+        const login = await response.json();
+        const value = login?.SynoToken ?? login?.data?.SynoToken;
+        if (login?.success !== false && typeof value === "string" && /^[A-Za-z0-9._~+/=-]{1,512}$/.test(value)) {
+          return value;
+        }
+      }
+    } catch {
+      // Do not expose DSM responses or exceptions to the UI.
+    }
+    token = "";
+    expire(t("signInFailed"));
+  }
+
+  function headers() {
+    const result = {"X-SynoWG":"1"};
+    if (token) result["X-SYNO-TOKEN"] = token;
+    return result;
+  }
+
+  async function open() {
+    const {version, digest} = document.body.dataset;
+    const template = document.querySelector("#bootstrap");
+    const command = template.content.textContent;
+    template.remove();
+    if (version && digest && command) return {version, digest, command};
+
+    token = await getToken();
+    const response = await fetch("index.cgi?bootstrap=1", {
+      ...options, headers:headers(), referrerPolicy:"no-referrer", signal:AbortSignal.timeout(15000)
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) {
+      expire(t("session"));
+    }
+    const data = await response.json();
+    if (!data.version || !/^[0-9a-f]{64}$/.test(data.digest) || typeof data.command !== "string" || !data.command) {
+      expire(t("session"));
+    }
+    return data;
+  }
+
+  async function post(action, values) {
+    // A second DSM login can rotate both the session cookie and the token.
+    if (token && secondLogin.has(action)) token = await getToken();
+    if (expired) throw new Error(t("session"));
+    const upload = action === "upgrade";
+    return fetch("index.cgi", {
+      ...options, method:"POST", referrerPolicy:"origin",
+      headers:{...headers(), "Content-Type":upload ? "application/octet-stream" : "application/json"},
+      body:upload ? values : JSON.stringify({action, ...values})
+    });
+  }
+  return {open, post, clear:() => { token = ""; }};
+})();
+
 async function request(action, values = {}) {
-  const upload = action === "upgrade";
-  const res = await fetch("index.cgi", {
-    method: "POST", credentials: "same-origin", redirect: "error",
-    headers: {"Content-Type": upload ? "application/octet-stream" : "application/json", "X-SynoWG": "1"},
-    body: upload ? values : JSON.stringify({action, ...values})
-  });
+  const res = await dsm.post(action, values);
   if (res.status === 403 || res.status === 401) {
-    expired = true;
-    notice.hidden = true;
-    notice.replaceChildren();
-    dialog.close();
-    dialog.replaceChildren();
-    state = null;
-    menu.replaceChildren();
-    main.replaceChildren(box("notice error", t("session")));
-    throw new Error(t("session"));
+    dsm.clear();
+    expire(t("session"));
   }
   if (!res.ok) throw new Error(t("error"));
   const reply = await res.json();
@@ -107,7 +176,7 @@ async function request(action, values = {}) {
 }
 
 function refresh() {
-  if (expired || busy || backgroundRead || document.hidden) return;
+  if (!bootstrap || expired || busy || backgroundRead || document.hidden) return;
   backgroundRead = loadState(false).finally(() => { backgroundRead = null; });
 }
 
@@ -178,7 +247,8 @@ async function run(action, values = {}, success) {
 }
 
 function setup() {
-  const cmd = document.querySelector("#bootstrap").content.textContent.trim();
+  const {version, digest, command} = bootstrap;
+  const cmd = command.trim();
   main.replaceChildren(box("panel stack setup",
     row(el("h1", {}, t("initializing")), tag(version)),
     state.lastError ? issue(state.lastError) : muted("DS723+ · r1000 · DSM " + state.system),
@@ -499,6 +569,19 @@ language.onchange = () => {
   document.documentElement.lang = language.value;
   if (state) render(); else refresh();
 };
-document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
-setInterval(refresh,5000);
-refresh();
+async function start() {
+  try {
+    bootstrap = await dsm.open();
+  } catch {
+    dsm.clear();
+    if (!expired) {
+      main.replaceChildren(box("notice error", t("session")));
+      main.setAttribute("aria-busy", "false");
+    }
+    return;
+  }
+  document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
+  setInterval(refresh,5000);
+  refresh();
+}
+start();

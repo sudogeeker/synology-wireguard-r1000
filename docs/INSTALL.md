@@ -2,19 +2,28 @@
 
 本版適用於 DS723+、AMD Ryzen R1600、`r1000`、x86_64。目標韌體是 DSM 7.4.1-90080 Update 2。安裝與管理員授權可以一次完成。DS723+ 實機待驗項目列於[測試報告](TEST-REPORT.md)。
 
-## 0003 管理頁診斷
+## 0004 管理頁修復
 
-0002 上，已登入管理員開啟正確入口仍可能看到 DSM 通用錯誤頁。請先保留生產環境現狀。下列診斷專供**已啟動、已授權的隔離測試 NAS**。先以管理員登入 DSM，關閉其他 SynoWG 分頁。執行前預留一次套件更新的中斷時間。DSM 會先停止再啟動套件，既有受管隧道可能中斷。
-
-在隔離測試 NAS 的管理員終端機執行下列一行。指令固定公開提交和 SHA-256，使用 0003 的單檔安裝器加上 `--diagnose`。[安裝器、SPK、簽章與原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/aa5ae4943b6252e8db76955920a0454131e9c02c)
+適用於已啟動並授權的 0001 至 0004。從 LAN 登入隔離測試 NAS，在 DSM 管理員桌面先關閉舊的 SynoWG 分頁。這一行 `--repair` 會升級 SPK 和已簽章的本機管理工具，隨後開始 90 秒的本機觀察。套件更新期間，受管隧道可能中斷。[發行檔、簽章與原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer)
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/aa5ae4943b6252e8db76955920a0454131e9c02c/SynoWG-install.sh; echo "a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1  $f" | sha256sum -c -; /bin/sh "$f" --diagnose'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  $f" | sha256sum -c -; /bin/sh "$f" --repair'
 ```
 
-診斷會先核對 0001 或 0002 套件內三支程式的 SHA-256，符合才透過套件中心更新。接著核對 0003 的 CGI、權限檢查程式及管理工具，以 root 私有暫存目錄內驗明的程式執行 `web-check`。已裝 0003 時重跑只核對及觀察。原有管理服務沿用先前授權的版本，0001 的系統 CLI 本身沒有 `web-check`。
+看到 `web-check ready` 後，**90 秒內從已登入的 DSM 主選單開啟 SynoWG 一次**。需要追加 DSM 驗證時，預期依序看到下列結果。
 
-看到 `web-check ready` 後，在 **90 秒內**從已登入的 DSM 主選單點一次 SynoWG。觀察器遇到拒絕、收到首頁及狀態成功事件、逾時或中斷就結束。診斷失敗回傳非零，已完成的 SPK 更新保留。要回報時只複製 `SynoWG stage=` 開頭的行。每輪只測一個身分，避免其他分頁的自動狀態查詢干擾結果。
+```text
+SynoWG stage=cgi_enter result=1
+SynoWG stage=challenge result=7
+SynoWG stage=home result=200
+SynoWG stage=status result=200
+```
+
+若 DSM 首次驗證即成功，會省略 `challenge`。核對管理畫面能讀取狀態後即可關閉 SSH。若失敗，只需回報 `SynoWG stage=` 開頭的行。頁面提示重新登入時，在同一個 DSM 網址以有權限的管理員登入並重新開啟。瀏覽器會自行完成驗證。
+
+安裝器核對原版三支程式的 SHA-256，透過 DSM 升級後，在 root 私有目錄內再次驗證新版。管理員執行 `--repair` 或 `--upgrade-helper` 才會請原授權服務驗證並升級既有 worker。監督程式、授權與加密設定沿用原件。單獨安裝 SPK 會沿用舊版管理工具，舊版無法處理需要 `SynoToken` 的管理頁請求。[更新失敗與回復](RECOVERY.md)
+
+重跑 `--repair` 會跳過已完成的更新。兩個元件皆為 0004 時，也可直接執行 `sudo /usr/local/bin/synowg web-check`。`--diagnose` 限同版檢查。觀察器收到拒絕、首頁及狀態成功事件、逾時或中斷即結束。觀察失敗回傳非零，已完成的版本切換會保留。每輪只測一個帳戶，以免其他分頁的狀態查詢干擾判讀。
 
 | 階段 | 數字與判讀 |
 | --- | --- |
@@ -23,13 +32,15 @@ sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /
 | `cgi_io`、`cgi_path` | `cgi_io=1` CGI 請求解析或輸出失敗，`2` 寫入失敗。 `cgi_path=1` 無法解析 CGI 執行檔位置。 |
 | `uid_root` | `0` 表示執行中的 CGI 有效 UID 為 0，已拒絕請求。 |
 | `env_cookie`、`env_remote`、`env_server`、`env_port`、`env_agent`、`env_host` | `1` 缺少必要欄位，`2` 格式或長度不符。首頁 GET 允許省略 Host。 |
+| `challenge` | `7` 表示首次導覽取得登入引導頁。須繼續等候已驗證的 `home` 與 `status`。若只有此行，請核對同一個 DSM 登入及瀏覽器顯示的驗證提示。 |
+| `env_token` | `2` 表示驗證標頭格式或長度不符。 |
 | `dsm_exec`、`acl_exec` | DSM 驗證或權限檢查程式啟動失敗，回報 errno。常見的 `2` 為檔案或載入器缺失，`13` 為權限不足，`110` 為逾時，`-1` 為未分類。 |
 | `dsm_exit`、`acl_exit` | 子程序的非零結束碼。 `-1` 表示因訊號中止。 |
 | `dsm_empty`、`dsm_output` | `0` 代表驗證程式成功結束但輸出空白，`1` 代表帳戶輸出格式無效。 |
 | `account_lookup`、`not_admin` | `4` 帳戶無效、`5` 群組清單查詢失敗、`6` 管理員群組查詢或 GID 檢查失敗。 `not_admin=3` 為非管理員。 |
 | `acl_query`、`acl_denied` | `2` 規則清單查詢失敗、`7` 清單配置失敗、`8` 有效權限查詢失敗。 `acl_denied=1` 為 DSM 明確拒絕。 |
 | `origin`、`helper` | `origin=403` 同源或請求標頭未通過。 `helper` 的 `1` 表示本機通訊失敗，`2` 表示狀態回覆未就緒，`403` 表示本機管理服務拒絕。 |
-| `home`、`status` | `home=200` 代表 CGI 已送出首頁。 `status=200` 代表隨後已送出管理服務確認安裝成功的狀態回應。仍須核對瀏覽器實際收到的回應及畫面。 |
+| `home`、`status` | `home=200` 代表 CGI 已送出通過 DSM 驗證的首頁或其初始化資料。 `status=200` 代表隨後已送出管理服務確認安裝成功的狀態回應。仍須核對瀏覽器實際收到的回應及畫面。 |
 
 觀察器限定本機、短時、單向。各請求獨立驗證，事件只包含階段編號和數值，不含工作階段識別資料。管理頁的驗收條件是管理員取得首頁並能讀取狀態，未登入及非管理員均遭拒絕。[逐身分驗收](ACCEPTANCE.md#管理頁診斷驗收) · [權限邊界](SECURITY.md#管理頁本機診斷)
 
@@ -38,20 +49,20 @@ sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /
 使用 DSM 管理員帳號 SSH 登入後，複製 README 頂端的一行指令執行。可從任何目錄啟動。首次安裝只需一次 `sudo` 授權，NAS 可匿名存取 GitHub 公開倉庫。Release 草稿的存取權限與這條指令分開。[複製一鍵安裝指令](../README.md#一鍵安裝)
 
 1. 指令使用 `curl` 經 HTTPS 從固定提交下載 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
-2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝或原地更新 0001。它會在 root 私有目錄驗證 helper 副本，檢查桌面和 Web 入口，再執行 `authorize` 和 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
+2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝或原地更新 0001 至 0003。它會在 root 私有目錄驗證 helper 副本，檢查桌面和 Web 入口，再依安裝狀態進行首次授權或已簽章的升級，最後執行 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
 3. 看到「安裝及核心檢查完成」即可關閉 SSH，重新整理已登入管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
 
 ## 桌面入口檢查
 
 在已登入的 DSM 分頁保留協定、主機與連接埠，將路徑換成 `/webman/3rdparty/SynoWG/index.cgi`。使用主選單時搜尋 `SynoWG`，圖示為 WireGuard 官方紅龍。
 
-- `SPK=1.0.0-0002 desktop=linked http_access=ok` 表示 DSM 的連結正確，低權限 `http` 帳戶能夠讀取選單和圖示並執行 CGI。`menu_cache=registered` 表示已在快取讀到這個應用程式，`pending` 表示還沒讀到，`unknown` 表示未取得快取。
-- `loopback icon=200 cgi=403` 表示本機圖示請求成功、匿名管理頁請求遭拒。DSM 可以使用同一份 HTML 呈現多個錯誤碼。0003 只有在 403 內容完整符合 CGI 固定拒絕文字時才顯示 `cgi_execution=confirmed`，通用頁面顯示 `anonymous=denied cgi_execution=unverified`。匿名探測的 `admin_home` 和 `admin_status` 一律為 `unverified`。
+- `SPK=1.0.0-0004 desktop=linked http_access=ok` 表示 DSM 的連結正確，低權限 `http` 帳戶能夠讀取選單和圖示並執行 CGI。`menu_cache=registered` 表示已在快取讀到這個應用程式，`pending` 表示還沒讀到，`unknown` 表示未取得快取。
+- `loopback icon=200 cgi=403` 表示本機圖示請求成功、匿名管理頁請求遭拒。DSM 可以使用同一份 HTML 呈現多個錯誤碼。只有在 403 內容完整符合 CGI 固定拒絕文字時才顯示 `cgi_execution=confirmed`，通用頁面顯示 `anonymous=denied cgi_execution=unverified`。匿名探測的 `admin_home` 和 `admin_status` 一律為 `unverified`。
 - `desktop=404`、`desktop=server-error` 或 `desktop=icon-error` 會讓一般安裝回傳失敗。診斷模式遇到 HTTP 404 或 5xx 仍會啟動本機觀察器，方便判斷 CGI 是否收到請求。
 
 ## 離線安裝與獨立驗證
 
-若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/22318bb77cae71367dcfd5fb7652aa87c169bb01/SynoWG-install.sh)
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh)
 
 若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
 
@@ -69,8 +80,8 @@ sudo /bin/sh -eu -c '
   trap "rm -rf $d" EXIT
   cp ./SynoWG-install.sh "$d/setup.sh"
   cd "$d"
-  echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  setup.sh" | sha256sum -c -
-  /bin/sh ./setup.sh
+  echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  setup.sh" | sha256sum -c -
+  /bin/sh ./setup.sh --upgrade-helper
 '
 ```
 
@@ -86,7 +97,7 @@ sudo /bin/sh -eu -c '
 set -eu
 echo 'd49833bc08f95b00cfd9d5e22890d03b993e8c26be5ce9aa43ce4c5be23f6eb0  release.pub' | sha256sum -c -
 openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0002[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
+grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0004[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
 test "$(wc -l < selected.sha256)" -eq 4
 sha256sum -c selected.sha256
 cat authorize.sh
@@ -97,7 +108,7 @@ cat authorize.sh
 ## 手動安裝的一次性授權
 
 1. 先在測試 NAS 檢查「控制台 → 資訊中心」的機型與 DSM 完整版本。DS725+ 使用的 `r1000nk` 不相容。檢查 LAN 1 位址、預設閘道、DNS、QuickConnect 和其他套件連線，記錄基準。
-2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0002.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
+2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0004.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
 3. 從主選單開啟 **SynoWG**。首次畫面會顯示管理工具版本、來源、摘要、指令、寫入位置及撤銷方式。比對畫面上的 `synowg` 摘要與已驗證的 `SHA256SUMS`，並逐行比對 `authorize.sh`。
 4. 若從關閉 SSH 開始，由管理員在「控制台 → 終端機和 SNMP」暫時啟用 SSH。只在受信任的本地網路連線。用管理員帳戶進入 NAS 終端機，貼上**可信任電腦已驗證的 `authorize.sh` 全文**。`sudo` 直接在 NAS 終端機驗證。套件、瀏覽器與管理工具均不保存密碼。
 5. 指令會在 `/root` 建立私有暫存目錄，複製後重新驗證 helper，通過才執行 `authorize`。helper 從自身內嵌資產安裝 `wg`、`wg-quick` 和 `wireguard.ko`，檢查平台、核心、依賴及臨時原生介面，建立受 root 控制的服務與管理命令。同一版本可重跑。若出現摘要錯誤，停止並從獨立來源重新取得發行檔。

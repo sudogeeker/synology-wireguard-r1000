@@ -97,6 +97,7 @@ http {
             scgi_param SCGI 1;
             scgi_param REQUEST_METHOD $request_method;
             scgi_param REQUEST_URI $request_uri;
+            scgi_param QUERY_STRING $query_string;
             scgi_param SERVER_PROTOCOL $server_protocol;
             scgi_param SERVER_ADDR $server_addr;
             scgi_param SERVER_PORT $server_port;
@@ -123,7 +124,7 @@ if online;then exit 1;fi
 if compgen -G '/root/synowg.*' >/dev/null;then exit 1;fi
 echo 'SYNOWG TEST one-line HTTPS installer rejected HTTP 404 and modified content before execution'
 install -m 0644 "$entry" /srv/SynoWG-install.sh
-if /bin/sh /root/online-diagnose.sh;then exit 1;fi
+if /bin/sh /root/online-repair.sh;then exit 1;fi
 [[ ! -e $pkg && ! -e /run/installs ]]
 # A damaged payload must stop before invoking the package manager.
 head -n -2 "$entry" > damaged.sh
@@ -190,7 +191,7 @@ web=/usr/syno/synoman/webman/3rdparty/SynoWG
 if su -s /bin/sh http -c "test -r $web/config";then exit 1;fi
 echo 'SYNOWG TEST 0001 installed, helper active, desktop config inaccessible to http'
 touch /run/reject-upgrade
-if /bin/sh "$entry";then exit 1;fi
+if /bin/sh "$entry" --upgrade-helper;then exit 1;fi
 [[ -e /run/pkg.active && $(cat /run/helper.pid) == "$pid" ]]
 sha256sum -c /run/previous.sha
 rm /run/reject-upgrade
@@ -205,13 +206,13 @@ echo 'SYNOWG TEST 0001 to 0002 upgrade restored icon and authenticated CGI, pres
 # A modified previous CGI must be detected before the package is stopped.
 cp "$pkg/target/ui/index.cgi" /run/old.cgi
 echo 'test' >> "$pkg/target/ui/index.cgi"
-if /bin/sh "$entry" --diagnose >/run/rejected.log 2>&1;then exit 1;fi
+if /bin/sh "$entry" --repair >/run/rejected.log 2>&1;then exit 1;fi
 grep -q 'ui/index.cgi: FAILED' /run/rejected.log
 [[ -e /run/pkg.active && $(cat /run/helper.pid) == "$pid" ]]
 cp /run/old.cgi "$pkg/target/ui/index.cgi"
 
 wait_ready() {
-    for _ in $(seq 1 300); do
+    for _ in $(seq 1 500); do
         if grep -q 'web-check ready' /run/watch.log;then return 0;fi
         if ! kill -0 "$watch_pid" 2>/dev/null;then break;fi
         sleep .1
@@ -226,34 +227,66 @@ watch() {
     wait_ready
 }
 admin_page() {
-    curl -qfsS --cookie id=test-admin-a "$url/index.cgi" | grep -q '<title>SynoWG'
-    curl -qfsS --cookie id=test-admin-a -H 'X-SynoWG: 1' -H 'Origin: https://installer.test' \
+    curl -qfsS --cookie id=test-admin-a "$url/index.cgi" > /run/shell
+    grep -q '<title>SynoWG' /run/shell
+    grep -q 'data-version="" data-digest=""' /run/shell
+    if grep -Eq 'sudo /bin/sh|synthetic-token|id=test-' /run/shell;then exit 1;fi
+    curl -qfsS --cookie id=test-admin-a -H 'X-SYNO-TOKEN: synthetic-token-a+/=' -H 'X-SynoWG: 1' \
+        "$url/index.cgi?bootstrap=1" > /run/home
+    grep -q '"version":"1.0.0-0004"' /run/home
+    grep -q 'sudo /bin/sh' /run/home
+    curl -qfsS --cookie id=test-admin-a -H 'X-SYNO-TOKEN: synthetic-token-a+/=' \
+        -H 'X-SynoWG: 1' -H 'Origin: https://installer.test' \
         -H 'Content-Type: application/json' --data '{"action":"status"}' "$url/index.cgi" > /run/status
     grep -q '"installed":true' /run/status
     grep -q '"ok":true' /run/status
+    grep -q '"version":"1.0.0-0004"' /run/status
+    if grep -Eq 'synthetic-token|id=test-|labadmin|[Pp]rivate[Kk]ey' /run/home /run/status /run/watch.log;then exit 1;fi
 }
-watch /bin/sh /root/online-diagnose.sh
+# Use the exact 0003 diagnostic bundle and the 0001 supervisor from the reported installation.
+touch /synowg-token-required
+watch /bin/sh /root/0003.sh --diagnose
+[[ $(curl -qs -o /run/denied -w '%{http_code}' --cookie id=test-admin-a "$url/index.cgi") == 403 ]]
+cmp /srv/dsm_error_page /run/denied
+if wait "$watch_pid";then exit 1;fi
+grep -Fxq 'SynoWG stage=dsm_exit result=7' /run/watch.log
+grep -q '^version="1.0.0-0003"$' "$pkg/INFO"
+sha256sum -c /run/previous.sha
+echo 'SYNOWG TEST 0003 reproduced DSM exit 7 behind an intercepted 403 with original 0001 worker'
+if /bin/sh "$entry" >/run/not-approved.log 2>&1;then exit 1;fi
+grep -q -- '--repair' /run/not-approved.log
+grep -q '^version="1.0.0-0003"$' "$pkg/INFO"
+sha256sum -c /run/previous.sha
+root=/usr/local/libexec/synowg
+grant() { grep -o '"Grant":"[^"]*"' "$root/versions.json"; }
+grant > /run/old.grant
+grep -v 'versions.json' /run/previous.sha > /run/preserved.sha
+watch /bin/sh /root/online-repair.sh
 admin_page
 wait "$watch_pid"
 grep -q 'stage=cgi_enter result=1' /run/watch.log
+grep -q 'stage=challenge result=7' /run/watch.log
 grep -q 'stage=home result=200' /run/watch.log
 grep -q 'stage=status result=200' /run/watch.log
 [[ ! -e /run/synowg-web-check.sock && -e /run/pkg.active && $(cat /run/helper.pid) == "$pid" ]]
-grep -q '^version="1.0.0-0003"$' "$pkg/INFO"
-sha256sum -c /run/previous.sha
-echo 'SYNOWG TEST diagnostic upgrade from 0002 preserved authorization, profile and PID, admin GET and status POST passed via nginx SCGI'
+grep -q '^version="1.0.0-0004"$' "$pkg/INFO"
+grep -q '"Previous":"1.0.0-0001"' "$root/versions.json"
+grant | cmp - /run/old.grant
+sha256sum -c /run/preserved.sha
+sha256sum "$root/versions.json" >> /run/preserved.sha
+echo 'SYNOWG TEST 0004 signed repair retained supervisor, grant and sealed profile, DSM token home and status passed via nginx SCGI'
 installs=$(wc -l < /run/installs)
-watch /bin/sh /root/online-diagnose.sh
+watch /bin/sh /root/online-repair.sh
 admin_page
 wait "$watch_pid"
 [[ ! -e /run/synowg-web-check.sock && $(wc -l < /run/installs) == "$installs" ]]
 if compgen -G '/root/synowg*.*' >/dev/null;then exit 1;fi
-sha256sum -c /run/previous.sha
-echo 'SYNOWG TEST repeat of pinned online diagnostic skipped SPK installation and removed temporary files'
+sha256sum -c /run/preserved.sha
+echo 'SYNOWG TEST repeat of pinned repair skipped SPK and worker installation and removed temporary files'
 online
-[[ $(cat /run/helper.pid) == "$pid" && $("$admin" --version) == 1.0.0-0001 ]]
-sha256sum -c /run/previous.sha
-echo 'SYNOWG TEST normal reinstall retained the original 0001 helper'
+[[ $(cat /run/helper.pid) == "$pid" && $("$admin" --version) == 1.0.0-0004 ]]
+sha256sum -c /run/preserved.sha
+echo 'SYNOWG TEST normal reinstall retained the signed 0004 worker'
 
 # Only the test guest copies the freshly built CLI from its root-owned fixture.
 checker=/fixture/target/bin/synowg
@@ -261,18 +294,25 @@ expect_failure() {
     if wait "$watch_pid";then exit 1;fi
     grep -Fxq 'SynoWG stage=cgi_enter result=1' /run/watch.log
     grep -Fxq "SynoWG stage=$1 result=$2" /run/watch.log
-    if grep -Eq 'synthetic-private|id=|labadmin|labuser|labdenied|127[.]0|test-|[.]cgi|admin-a' /run/watch.log;then exit 1;fi
+    if grep -Eq 'synthetic-|id=|labadmin|labuser|labdenied|127[.]0|test-|[.]cgi|admin-a' /run/watch.log;then exit 1;fi
     [[ ! -e /run/synowg-web-check.sock ]]
 }
 denied() {
     watch "$checker" web-check
     [[ $(curl -qs -o /run/denied -w '%{http_code}' -H 'User-Agent: synthetic-private-ua' \
-        --cookie "$1" "$url/index.cgi") == 403 ]]
+        -H "X-SYNO-TOKEN: ${4:-synthetic-token-a+/=}" --cookie "$1" "$url/index.cgi") == 403 ]]
     cmp /srv/dsm_error_page /run/denied
     expect_failure "$2" "$3"
 }
 denied '' env_cookie 1
-denied id=test-user not_admin 3
+denied id=test-user not_admin 3 'synthetic-token-user+/='
+denied id=test-admin-a dsm_exit 7 'synthetic-token-b+/='
+denied id=test-admin-a env_token 2 'synthetic-token-a,duplicate'
+watch "$checker" web-check
+[[ $(curl -qs -o /run/denied -w '%{http_code}' --cookie id=test-admin-a -H 'X-SynoWG: 1' \
+    -H 'Origin: https://installer.test' -H 'Content-Type: application/json' --data '{"action":"status"}' "$url/index.cgi") == 403 ]]
+expect_failure dsm_exit 7
+echo 'SYNOWG TEST missing, malformed and mismatched tokens denied, no unauthorized retry'
 denied id=test-expired dsm_exit 1
 denied id=test-empty dsm_empty 0
 denied id=test-fail dsm_exit 12
@@ -285,7 +325,7 @@ mv /run/dsm-auth "$auth"
 mv /etc/synoappprivilege.db /run/empty.db
 denied id=test-admin-a acl_query 2
 cp /run/rules.db /etc/synoappprivilege.db
-denied id=test-denied acl_denied 1
+denied id=test-denied acl_denied 1 'synthetic-token-denied+/='
 mv /run/empty.db /etc/synoappprivilege.db
 mv "$pkg/target/bin/synowg-app-priv" /run/checker
 denied id=test-admin-a acl_exec 2
@@ -317,7 +357,8 @@ done
 echo 'SYNOWG TEST root CGI, malformed protocol and missing address or port fields classified and denied'
 watch "$checker" web-check
 [[ $(curl -qs -o /run/denied -w '%{http_code}' --cookie id=test-admin-a -H 'X-SynoWG: 1' \
-    -H 'Origin: https://other.test' -H 'Content-Type: application/json' --data '{"action":"status"}' "$url/index.cgi") == 403 ]]
+    -H 'X-SYNO-TOKEN: synthetic-token-a+/=' -H 'Origin: https://other.test' -H 'Content-Type: application/json' \
+    --data '{"action":"status"}' "$url/index.cgi") == 403 ]]
 cmp /srv/dsm_error_page /run/denied
 expect_failure origin 403
 watch "$checker" web-check
