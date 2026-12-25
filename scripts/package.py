@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible DSM 7 SPK. The .tgz payload uses the official 7.4 packer's XZ format."""
 
+import base64
 from datetime import datetime, timezone
 from hashlib import md5, sha256
 from io import BytesIO
@@ -70,6 +71,20 @@ def make_spk(version):
     return archive(outer, "w")
 
 
+def installer(version, spk, helper_digest):
+    """Bind the offline installer to this SPK and its independently installed helper."""
+    template = (ROOT / "install-synowg.sh").read_text()
+    template, count = re.subn(r"^version=[0-9.]+-[0-9]+$", f"version={version}", template, flags=re.M)
+    if count != 1 or template.count("\nbundled=no\n") != 1:
+        raise ValueError("unexpected installer template")
+    payload = spk.read_bytes()
+    manifest = (f"bundled=yes\ncat > SHA256SUMS <<'DIGESTS'\n"
+                f"{sha256(payload).hexdigest()}  {spk.name}\n"
+                f"{helper_digest}  synowg\nDIGESTS\n")
+    header = template.replace("bundled=no\n", manifest).rstrip() + "\n__SYNOWG_SPK__\n"
+    return header.encode() + base64.encodebytes(payload)
+
+
 def sums(dest):
     targets = sorted(p for p in dest.iterdir() if p.is_file() and not p.name.startswith("SHA256SUMS"))
     lines = [f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in targets]
@@ -89,9 +104,11 @@ def package(version, dest):
         digest = sha256((stage / "synowg").read_bytes()).hexdigest()
         command = (ROOT / "ui/authorize.sh").read_text().replace("@DIGEST@", digest)
         (stage / "authorize.sh").write_text(command)
+        (stage / "SynoWG-install.sh").write_bytes(installer(version, stage / name, digest))
         shutil.copy(ROOT / "internal/synowg/release.pub", stage / "release.pub")
         sums(stage)
         (dest / "SHA256SUMS.sig").unlink(missing_ok=True)
+        (dest / "SynoWG-install.sh.sig").unlink(missing_ok=True)
         for file in sorted(stage.iterdir(), key=lambda f: f.name == "SHA256SUMS"):
             file.replace(dest / file.name)
     print(dest / name)

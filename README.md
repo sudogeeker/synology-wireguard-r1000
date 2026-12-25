@@ -23,6 +23,52 @@
 
 ## 取得與安裝
 
+### 一鍵安裝
+
+**草稿階段請下載單一離線檔 `SynoWG-install.sh`。** 以有權限的帳戶登入 GitHub，從 v1.0.0-0001 的 Assets 下載，透過 File Station 上傳至測試 NAS。它內含簽署清單對應的 SPK，NAS 只需要本機工具，無須 GitHub 帳號或權杖。[草稿下載](https://github.com/sudogeeker/synology-wireguard-r1000/releases/tag/untagged-4e1a41a418c11d92d955)
+
+管理員一次 SSH 登入，進入存放該檔案的目錄，比對獨立取得的完整檔案 SHA-256 後執行下列整段指令。指令會先將檔案複製到 root 私有目錄再核對。執行代表授權安裝並啟動套件、安裝 root 管理服務、載入模組及測試臨時介面。完成後關閉 SSH，在 DSM 主選單開啟 SynoWG 建立隧道、驗證握手與服務，再選擇是否自啟。[執行範圍與撤銷](docs/SECURITY.md) · [卸載](docs/RECOVERY.md)
+
+```sh
+sudo /bin/sh -eu -c '
+  PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  umask 077
+  d=$(mktemp -d /root/synowg.XXXXXXXX)
+  trap "rm -rf $d" EXIT
+  cp ./SynoWG-install.sh "$d/setup.sh"
+  cd "$d"
+  echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  setup.sh" | sha256sum -c -
+  /bin/sh ./setup.sh
+'
+```
+
+也可以在可信任電腦使用已核對指紋的專案公鑰和 `SynoWG-install.sh.sig` 驗證單檔簽章。單檔版使用 `base64`、`sha256sum`、`flock`、`synopkg` 和 `systemctl`。正式 DSM 套件中心的接受情況待實機驗證。
+
+```sh
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SynoWG-install.sh -sigfile SynoWG-install.sh.sig
+```
+
+### 線上下載安裝
+
+**需等 `v1.0.0-0001` 的簽署附件公開後才能線上安裝。** 管理員在 DS723+ 以 SSH 登入後，複製整段執行一次。NAS 需有 `curl`、`flock` 和支援 Ed25519 `-rawin` 的 OpenSSL。
+
+```sh
+sudo /bin/sh -eu -c '
+  PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  umask 077
+  d=$(mktemp -d /root/synowg-download.XXXXXXXX)
+  trap "rm -rf $d" EXIT
+  cd "$d"
+  curl -fsSL --proto "=https" --proto-redir "=https" -o install-synowg.sh https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/main/install-synowg.sh
+  echo "9b0c0a47a43a940a668b1da9ca264bfbecb3ae278b744e738575196a673b9957  install-synowg.sh" | sha256sum -c -
+  /bin/sh ./install-synowg.sh
+'
+```
+
+指令會核對[安裝腳本](install-synowg.sh)的 SHA-256。腳本使用內建公鑰驗證發行簽章及檔案摘要，安裝並啟動 SPK、授權本機 root 管理服務，再執行核心檢查。成功後可登出並關閉 SSH，從 DSM 主選單開啟 SynoWG，接續下方第 3 步設定隧道。
+
+### 手動安裝與隧道設定
+
 GitHub 倉庫公開供 CI 建置。草稿 Release 的簽署附件由有權限的帳戶下載。一般 Actions 產物可用來重現建置和核對位元組。第一次安裝請先用獨立取得的發行公鑰核對 Ed25519 簽章和 SHA-256。[發行頁](https://github.com/sudogeeker/synology-wireguard-r1000/releases) · [驗證與安裝](docs/INSTALL.md)
 
 1. 在測試 NAS 的套件中心手動安裝並啟動 `SynoWG-r1000-DSM7.4-1.0.0-0001.spk`，從主選單開啟 SynoWG。

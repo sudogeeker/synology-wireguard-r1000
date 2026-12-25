@@ -42,7 +42,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build/out
       - name: Test helper, CLI, CGI and SPK
         run: |
-          shellcheck scripts/*.sh package/scripts/* tests/*.sh tests/{e2e,qemu}/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
+          shellcheck install-synowg.sh scripts/*.sh package/scripts/* tests/*.sh tests/{e2e,qemu}/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
           node --check ui/app.js
           node --check ui/i18n.js
           node --check tests/browser/guest.cjs

@@ -85,6 +85,8 @@ def release(version, key):
     with tempfile.TemporaryDirectory(dir=out) as temp:
         stage = Path(temp)
         package(version, stage)
+        installer = (stage / "SynoWG-install.sh").read_bytes()
+        (stage / "SynoWG-install.sh.sig").write_bytes(sign(installer, key, PUBLIC))
         swu = update(version, stage / "synowg", stage / "wireguard.ko", key)
         (stage / f"SynoWG-r1000-{version}.swu").write_bytes(swu)
         source(version, commit, stage)

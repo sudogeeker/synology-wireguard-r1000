@@ -8,7 +8,7 @@ rd=$vm/root
 sdk=$PWD/build/sdk
 phase=${1:-native}
 case "$phase" in
-    native|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|trial|gui|gui2|guirevoke|interop) ;;
+    native|installer|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|trial|gui|gui2|guirevoke|interop) ;;
     *) exit 2 ;;
 esac
 exec 9>"$vm/guest.lock"
@@ -109,7 +109,10 @@ if [[ $phase != native ]]; then
     tar -xf "$rd/fixture/package.tgz" -C "$rd/fixture/target"
     rm "$rd/fixture/package.tgz"
     sha256sum build/out/synowg | cut -d' ' -f1 > "$rd/expected.sha"
-    if [[ $phase == upgrade ]];then
+    if [[ $phase == installer ]];then
+        install -m 0600 artifacts/SynoWG-install.sh "$rd/root/SynoWG-install.sh"
+        install -m 0755 tests/qemu/installer.sh "$rd/lifecycle.sh"
+    elif [[ $phase == upgrade ]];then
         SOURCE_DATE_EPOCH=$(awk '/^export SOURCE_DATE_EPOCH/{print $4}' build/versions.mk)
         export SOURCE_DATE_EPOCH
         python3 tests/qemu/updates.py "$rd/updates"
@@ -134,8 +137,8 @@ if [[ $phase == interop ]];then
     exit 0
 fi
 disk=$vm/volume.img
-if [[ $phase == upgrade ]];then disk=$vm/upgrade.img;fi
-if [[ ! -e $disk || $phase == install || $phase == gui || $phase == upgrade ]];then
+if [[ $phase == upgrade || $phase == installer ]];then disk=$vm/$phase.img;fi
+if [[ ! -e $disk || $phase == install || $phase == gui || $phase == upgrade || $phase == installer ]];then
     truncate -s 160M "$disk"
     mkfs.ext4 -q -F -O ^metadata_csum_seed,^orphan_file "$disk"
 fi

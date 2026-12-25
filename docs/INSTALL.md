@@ -2,6 +2,12 @@
 
 本版適用於 DS723+、AMD Ryzen R1600、`r1000`、x86_64。目標韌體是 DSM 7.4.1-90080 Update 2。套件中心安裝與一次性系統授權是兩個獨立步驟。這份流程的實驗室證據與 DS723+ 實機待驗項目列於[測試報告](TEST-REPORT.md)。
 
+## 單檔安裝
+
+v1.0.0-0001 的 `SynoWG-install.sh` 是可單獨使用的離線附件。管理員在電腦下載，經 File Station 傳入測試 NAS，再於檔案所在目錄執行 README 的整段授權指令。指令先驗證 root 私有副本，腳本再核對內含 SPK 和安裝後複製的 helper。它使用 DSM 的 `synopkg` 安裝並啟動，執行與手動安裝相同的管理員授權及 `preflight`。成功後直接進入 GUI 設定隧道。[單檔指令](../README.md#一鍵安裝)
+
+此版本的單檔安裝器晚於 SPK 加入草稿，有獨立的 `SynoWG-install.sh.sig`。以原發行公鑰核對安裝器簽章，原版 `SHA256SUMS` 繼續用於核對內含的 SPK 和 helper。小寫檔名 `install-synowg.sh` 是需要另外取得發行附件的來源腳本。
+
 ## 取得發行檔並核對來源
 
 從專案對應版本下載 SPK、`authorize.sh`、`synowg`、`SHA256SUMS`、`SHA256SUMS.sig` 及 `release.pub`。GitHub 的草稿 Release 只有具備相應權限的帳戶可見。Actions 的一般建置產物可供交叉比對。[GitHub Releases](https://github.com/sudogeeker/synology-wireguard-r1000/releases)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the actual SPK builder and package lifecycle in a temporary directory."""
+import base64
 from hashlib import md5, sha256
 from io import BytesIO
 import json
@@ -108,6 +109,14 @@ def check(tmp):
         assert mode == (0o644 if prefix.endswith(".ko") else 0o755)
         assert binary == (ROOT / "build/out" / Path(prefix).name).read_bytes()
     digest = sha256(payload["bin/synowg"][0]).hexdigest()
+    installer = (tmp / "first/SynoWG-install.sh").read_bytes()
+    assert installer == (tmp / "again/SynoWG-install.sh").read_bytes()
+    header, bundle = installer.split(b"\n__SYNOWG_SPK__\n")
+    assert base64.decodebytes(bundle) == first
+    assert f"version={VERSION}\n".encode() in header
+    assert f"{digest}  synowg\n".encode() in header
+    assert f"{sha256(first).hexdigest()}  SynoWG-r1000-DSM7.4-{VERSION}.spk\n".encode() in header
+    subprocess.run(["sh", "-n"], input=header, check=True)
     assert digest.encode() in payload["ui/index.cgi"][0]
     command = (tmp / "first/authorize.sh").read_text()
     assert command == (ROOT / "ui/authorize.sh").read_text().replace("@DIGEST@", digest)
