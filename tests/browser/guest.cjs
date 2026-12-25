@@ -232,11 +232,14 @@ async function exercise(conn) {
         await button("Remove peer").last().click();
         await button("Save profile").click();
         await page.waitForFunction(() => state.interfaces[1]?.config.peers.length === 1);
+        const beforeClear = latest.interfaces[1].revision;
         await button("Clear PSK").click();
         await readyUI();
-        await page.waitForFunction(() => state.interfaces[1]?.draft);
+        assert.notEqual(latest.interfaces[1].revision,beforeClear);
+        assert.ok(latest.interfaces[1].draft);
         await button("Restore last working profile").click();
         await page.waitForFunction(() => !state.interfaces[1]?.draft);
+        assert.equal(latest.interfaces[1].config.noRoutes,true);
         await button("Delete tunnel permanently").click();
         await input("word").fill("PURGE");
         await dialog.locator("button[type=submit]").click();

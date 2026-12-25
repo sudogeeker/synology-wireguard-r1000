@@ -9,6 +9,7 @@
   --white: #fff;
 }
 body, h1, h2, h3, p { margin: 0 }
+body[aria-busy=true] { cursor: progress }
 header { background: #fff; border-bottom: 1px solid var(--line) }
 .top, main { width: min(1180px, 94vw); margin: auto }
 .top, nav, .row, .brand, label.check, .actions, .tunnel-name, .metricline {

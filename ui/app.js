@@ -14,7 +14,7 @@ document.documentElement.lang = language.value;
 let selected = "";
 let state = null;
 let busy = false;
-let loading = false;
+let backgroundRead = null;
 let expired = false;
 let timeout;
 let transition;
@@ -97,6 +97,8 @@ async function request(action, values = {}) {
   }
   if (!res.ok) throw new Error(t("error"));
   const reply = await res.json();
+  // A concurrent poll may have already cleared the page on session expiry.
+  if (expired) throw new Error(t("session"));
   if (reply.code === "LOGIN_AGAIN") throw new Error(t("again"));
   if (reply.code === "PROFILE_CHANGED") throw new Error(t("changed"));
   if (action === "doctor" && reply.installed) return reply;
@@ -104,12 +106,15 @@ async function request(action, values = {}) {
   return reply;
 }
 
-async function refresh() {
-  if (expired || busy || loading || document.hidden) return;
-  loading = true;
+function refresh() {
+  if (expired || busy || backgroundRead || document.hidden) return;
+  backgroundRead = loadState(false).finally(() => { backgroundRead = null; });
+}
+
+async function loadState(afterAction) {
   try {
     const next = await request("status");
-    if (busy || expired) return;
+    if (expired || (busy && !afterAction)) return;
     if (state && !state.installed && !next.installed && !transition &&
         state.code === next.code && state.system === next.system && state.lastError === next.lastError) return;
     state = next;
@@ -126,7 +131,7 @@ async function refresh() {
     }
     render();
   } catch (err) {
-    if (!expired && !busy) {
+    if (!expired && (!busy || afterAction)) {
       dialog.close();
       state = null;
       menu.replaceChildren();
@@ -134,14 +139,18 @@ async function refresh() {
     }
   } finally {
     main.setAttribute("aria-busy", "false");
-    loading = false;
   }
+}
+
+function setBusy(value) {
+  busy = value;
+  document.body.setAttribute("aria-busy", String(value));
+  for (const section of [main, menu, dialog, language]) section.inert = value;
 }
 
 async function run(action, values = {}, success) {
   if (busy || expired) return;
-  busy = true;
-  document.body.setAttribute("aria-busy","true");
+  setBusy(true);
   try {
     if (values.name && action !== "upgrade" && !values.revision) {
       const current = state?.interfaces?.find(item => item.name === values.name);
@@ -160,10 +169,11 @@ async function run(action, values = {}, success) {
   } catch (err) {
     if (!expired) show(err.message);
   } finally {
-    busy = false;
-    document.body.setAttribute("aria-busy","false");
-    if (loading) setTimeout(refresh, 300);
-    else await refresh();
+    // Drain a poll issued before the action, then render the committed revision
+    // before allowing another edit or a rollback.
+    if (backgroundRead) await backgroundRead;
+    if (!expired) await loadState(true);
+    setBusy(false);
   }
 }
 
