@@ -68,6 +68,8 @@ type releases struct {
 	Previous string
 	Highest  string
 	Pending  string
+	Failed   string
+	Grant    string
 }
 
 func releaseNumber(s string) int64 {
@@ -90,7 +92,8 @@ func readReleases() (releases, error) {
 		return r, err
 	}
 	if json.Unmarshal(data, &r) != nil || releaseNumber(r.Active) < 0 || releaseNumber(r.Highest) < releaseNumber(r.Active) ||
-		r.Previous != "" && releaseNumber(r.Previous) < 0 || r.Pending != "" && releaseNumber(r.Pending) < 0 {
+		r.Previous != "" && releaseNumber(r.Previous) < 0 || r.Pending != "" && releaseNumber(r.Pending) < 0 ||
+		r.Failed != "" && releaseNumber(r.Failed) < 0 {
 		return r, errors.New("invalid privileged release metadata")
 	}
 	return r, nil
@@ -201,6 +204,11 @@ func exists(path string) bool {
 	return !os.IsNotExist(err)
 }
 
+// Installed also detects a partial installation when the local helper cannot answer.
+func Installed() bool {
+	return exists(installDir) || exists(cliPath) || exists(unitPath) || exists(controlPath)
+}
+
 func runtimeStorage() (*store, error) {
 	for _, dir := range []string{runtimeDir, filepath.Dir(dataDir)} {
 		if err := rootDirectory(dir); err != nil {
@@ -243,6 +251,11 @@ func (i Installation) Authorize() (err error) {
 		if err = i.verify(installDir + "/" + r.Active); err != nil {
 			return err
 		}
+		self, e := os.ReadFile("/proc/self/exe")
+		installed, readErr := os.ReadFile(installDir + "/" + r.Active + "/synowg")
+		if e != nil || readErr != nil || !bytes.Equal(self, installed) {
+			return errors.New("installed helper differs from this bootstrap, use a signed upgrade")
+		}
 		return systemctl("enable", "--now", unitName)
 	}
 	if exists(cliPath) || exists(unitPath) {
@@ -255,6 +268,7 @@ func (i Installation) Authorize() (err error) {
 		return err
 	}
 	createdData := !exists(dataDir)
+	createdRun := !exists(runtimeDir)
 	var m *manager
 	var linked, wroteUnit bool
 	defer func() {
@@ -274,6 +288,9 @@ func (i Installation) Authorize() (err error) {
 		}
 		if createdData {
 			_ = os.RemoveAll(dataDir)
+		}
+		if createdRun {
+			_ = os.RemoveAll(runtimeDir)
 		}
 		_ = os.RemoveAll(installDir)
 	}()
@@ -305,7 +322,7 @@ func (i Installation) Authorize() (err error) {
 	if err = m.checked(); err != nil {
 		return err
 	}
-	if err = (releases{Active: i.Version, Highest: i.Version}).save(); err != nil {
+	if err = (releases{Active: i.Version, Highest: i.Version, Grant: nonce()}).save(); err != nil {
 		return err
 	}
 	if err = useVersion(i.Version); err != nil {
@@ -397,6 +414,11 @@ func (i Installation) stageUpdate(req Request) error {
 		_ = os.RemoveAll(dir)
 		return errors.New("signed helper staging failed")
 	}
+	ko, err := os.ReadFile(dir + "/wireguard.ko")
+	if err != nil || !bytes.Equal(ko, i.ko()) {
+		_ = os.RemoveAll(dir)
+		return errors.New("signed helper requires a different kernel module")
+	}
 	r.Pending = version
 	if err = r.save(); err != nil {
 		_ = os.RemoveAll(dir)
@@ -421,29 +443,36 @@ func (i Installation) Stage(version string) error {
 	return i.verify(dir)
 }
 
-func revoke(purge bool) error {
+func verifyRemoval() error {
 	link, err := os.Readlink(cliPath)
 	if err != nil || link != current+"/synowg" || readValue(unitPath) != strings.TrimSpace(unit) {
 		return errors.New("unexpected root service or CLI path")
 	}
-	if err = systemctl("disable", unitName); err != nil {
+	return nil
+}
+
+func revoke(purge bool) error {
+	if err := verifyRemoval(); err != nil {
 		return err
 	}
-	if err = removeFile(unitPath); err != nil {
+	if err := systemctl("disable", unitName); err != nil {
 		return err
 	}
-	if err = systemctl("daemon-reload"); err != nil {
+	if err := removeFile(unitPath); err != nil {
 		return err
 	}
-	if err = removeFile(cliPath); err != nil {
+	if err := systemctl("daemon-reload"); err != nil {
+		return err
+	}
+	if err := removeFile(cliPath); err != nil {
 		return err
 	}
 	if purge {
-		if err = os.RemoveAll(dataDir); err != nil {
+		if err := os.RemoveAll(dataDir); err != nil {
 			return err
 		}
 	}
-	if err = os.RemoveAll(runtimeDir); err != nil {
+	if err := os.RemoveAll(runtimeDir); err != nil {
 		return err
 	}
 	_ = removeFile("/run/synowg-install.lock")

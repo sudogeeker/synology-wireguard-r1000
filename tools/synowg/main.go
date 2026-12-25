@@ -33,7 +33,7 @@ synowg revoke [--purge]
 synowg authorize
 Use "-" to read a configuration from stdin. Export omits all secrets.`
 
-func readFile(path string, limit int64) ([]byte, error) {
+func readFile(path string, limit int64, private bool) ([]byte, error) {
 	f := os.Stdin
 	if path != "-" {
 		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -44,6 +44,9 @@ func readFile(path string, limit int64) ([]byte, error) {
 		info, err := file.Stat()
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, errors.New("expected a regular file")
+		}
+		if private && (info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0077 != 0) {
+			return nil, errors.New("protect configuration inputs with root ownership and mode 0600")
 		}
 		f = file
 	}
@@ -65,7 +68,7 @@ func request(args []string) (wg.Request, error) {
 		req.Name = args[1]
 	}
 	switch req.Action {
-	case "preflight", "doctor", "status", "logs", "helper-rollback", "package-stop":
+	case "preflight", "doctor", "status", "logs", "helper-rollback", "package-stop", "package-start":
 		if len(args) != 1 {
 			return req, bad
 		}
@@ -81,7 +84,7 @@ func request(args []string) (wg.Request, error) {
 		if len(args) != 2 {
 			return req, bad
 		}
-		data, err := readFile(args[1], 16<<20)
+		data, err := readFile(args[1], 16<<20, false)
 		req.Name = ""
 		req.Update = data
 		return req, err
@@ -106,7 +109,7 @@ func request(args []string) (wg.Request, error) {
 		if len(args) != 3 && (len(args) != 4 || req.Action == "peer-set") {
 			return req, bad
 		}
-		data, err := readFile(args[2], 64<<10)
+		data, err := readFile(args[2], 64<<10, true)
 		if err != nil {
 			return req, err
 		}
@@ -148,7 +151,7 @@ func display(req wg.Request, r wg.Reply) {
 	if r.Text != "" {
 		fmt.Println(strings.TrimSpace(r.Text))
 	}
-	if r.ID != "" {
+	if r.ID != "" && req.Action == "backup" {
 		fmt.Println(r.ID)
 	}
 	if len(r.Routes) > 0 {
@@ -159,6 +162,9 @@ func display(req wg.Request, r wg.Reply) {
 		fmt.Printf("helper=%s active=%t module_ready=%t %s\n", r.Version, r.Active, r.Module, r.System)
 		if r.LastError != "" {
 			fmt.Println("last error:", r.LastError)
+		}
+		if r.FailedRelease != "" {
+			fmt.Println("helper reverted after failed activation of", r.FailedRelease)
 		}
 		for _, s := range r.Interfaces {
 			fmt.Printf("%s type=%s up=%t boot=%t verified=%t draft=%t test=%s\n", s.Name, s.Type, s.Up, s.Enabled, s.Verified, s.Draft, s.Service.Result)
@@ -186,11 +192,39 @@ func display(req wg.Request, r wg.Reply) {
 		if r.OK {
 			fmt.Println("Recent handshake and tunnel service verified.")
 		}
-	case "upgrade", "helper-rollback", "revoke":
+	case "upgrade", "helper-rollback":
 		if r.OK {
-			fmt.Println("Request accepted. Check helper status after the service transition.")
+			fmt.Println("Helper ready:", r.ID)
+		}
+	case "revoke":
+		if r.OK {
+			fmt.Println("Helper service, executable and socket removed.")
 		}
 	}
+}
+
+func waitTransition(req wg.Request, r wg.Reply) error {
+	until := time.Now().Add(60 * time.Second)
+	for time.Now().Before(until) {
+		time.Sleep(300 * time.Millisecond)
+		if req.Action == "revoke" {
+			if !wg.Installed() {
+				return nil
+			}
+			continue
+		}
+		status, err := wg.Call(wg.Request{Action: "status"}, nil)
+		if err != nil || !status.OK {
+			continue
+		}
+		if status.Version == r.ID {
+			return nil
+		}
+		if status.FailedRelease == r.ID {
+			return errors.New("helper activation failed, previous version restored")
+		}
+	}
+	return errors.New("could not confirm helper transition, check systemd and helper status")
 }
 
 func client(args []string) error {
@@ -218,6 +252,11 @@ func client(args []string) error {
 	reply, err := wg.Call(req, nil)
 	if err != nil {
 		return fmt.Errorf("local helper unavailable: %w", err)
+	}
+	if reply.OK && (req.Action == "revoke" || req.Action == "upgrade" || req.Action == "helper-rollback") {
+		if err = waitTransition(req, reply); err != nil {
+			reply.OK, reply.Error = false, err.Error()
+		}
 	}
 	if jsonMode {
 		if err = json.NewEncoder(os.Stdout).Encode(reply); err != nil {

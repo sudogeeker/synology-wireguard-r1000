@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      lab:
+        description: Rebuild Synology GPL kernel and run the full isolated QEMU and Chromium suite
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +21,7 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -37,6 +43,9 @@ jobs:
       - name: Test helper, CLI, CGI and SPK
         run: |
           shellcheck scripts/*.sh package/scripts/* tests/*.sh tests/qemu/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
+          node --check ui/app.js
+          node --check ui/i18n.js
+          node --check tests/browser/guest.cjs
           make test
           make package
       - name: Test real WireGuard peers in isolated namespaces
@@ -50,3 +59,11 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
+      - name: Exercise the SPK on the rebuilt 90080 GPL kernel
+        if: inputs.lab
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+        run: |
+          rm -f build/cache/*.txz
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 gcc-12 bc cpio bison flex libssl-dev libelf-dev fonts-noto-cjk
+          make test-qemu

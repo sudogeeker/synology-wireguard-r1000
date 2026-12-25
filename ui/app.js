@@ -14,8 +14,10 @@ document.documentElement.lang = language.value;
 let selected = "";
 let state = null;
 let busy = false;
+let loading = false;
 let expired = false;
 let timeout;
+let transition;
 
 function t(key) {
   return messages[key]?.[language.selectedIndex] || key;
@@ -82,6 +84,8 @@ async function request(action, values = {}) {
   });
   if (res.status === 403 || res.status === 401) {
     expired = true;
+    notice.hidden = true;
+    notice.replaceChildren();
     dialog.close();
     dialog.replaceChildren();
     state = null;
@@ -96,13 +100,24 @@ async function request(action, values = {}) {
 }
 
 async function refresh() {
-  if (expired || busy || document.hidden) return;
-  busy = true;
+  if (expired || busy || loading || document.hidden) return;
+  loading = true;
   try {
-    state = await request("status");
+    const next = await request("status");
+    if (busy || expired) return;
+    if (state && !state.installed && !next.installed && state.code === next.code && !transition) return;
+    state = next;
+    if (transition) {
+      if ((transition === "revoke" && next.code === "INITIALIZE") || transition === next.version && next.installed) {
+        show(transition === "revoke" ? t("removed") : t("updated") + " " + next.version);
+        transition = null;
+      } else if (next.failedRelease === transition) {
+        transition = null;
+      }
+    }
     render();
   } catch (err) {
-    if (!expired) {
+    if (!expired && !busy) {
       dialog.close();
       state = null;
       menu.replaceChildren();
@@ -110,7 +125,7 @@ async function refresh() {
     }
   } finally {
     main.setAttribute("aria-busy", "false");
-    busy = false;
+    loading = false;
   }
 }
 
@@ -123,14 +138,18 @@ async function run(action, values = {}, success) {
     if (success) success(result);
     else {
       dialog.close();
-      show(["upgrade", "helper-rollback", "revoke"].includes(action) ? t("accepted") : t("done"));
+      if (["upgrade", "helper-rollback", "revoke"].includes(action)) {
+        transition = action === "revoke" ? action : result.id;
+        show(t("accepted"));
+      } else show(t("done"));
     }
   } catch (err) {
     if (!expired) show(err.message);
   } finally {
     busy = false;
     document.body.setAttribute("aria-busy","false");
-    await refresh();
+    if (loading) setTimeout(refresh, 300);
+    else await refresh();
   }
 }
 
@@ -269,7 +288,8 @@ function settings() {
   };
   modal(t("manage"), title("SynoWG " + state.version), text(t("scopeHelp")),
     text(t("upgradeHelp")),form(t("upgrade"),upload,field(t("file"),{type:"file",name:"update",accept:".swu",required:true})),
-    actions(button(t("previous"), () => run("helper-rollback"))),
+    actions(button(t("previous") + (state.previousRelease ? " · " + state.previousRelease : ""),
+      () => run("helper-rollback"), "", !state.previousRelease)),
     text(t("revokeHelp")),
     actions(button(t("revoke"), () => confirmOperation(t("revoke"),t("revokeHelp"),"REVOKE","revoke")),
       button(t("purge"), () => confirmOperation(t("purge"),t("purgeHelp"),"PURGE","revoke"),"danger"))
@@ -310,13 +330,13 @@ function metrics(s) {
   return box("metrics",
     metric(t("handshake"),s.up ? handshake(latest) : "—",latest ? stamp(latest.handshake) : ""),
     metric("RX",sum("rx"),s.type || ""),
-    metric("TX",sum("tx"),"MTU "+s.config.mtu)
+    metric("TX",sum("tx"),"MTU "+(s.live || s.config).mtu)
   );
 }
 function peerPanel(s) {
   const container = box("panel",row(title(t("peers")),button(t("edit"),()=>editProfile(s),"plain",!!s.pending)));
   const live = s.peers || [];
-  const peers = s.config.peers || [];
+  const peers = (s.live || s.config).peers || [];
   if (!peers.length) container.append(text(t("noPeer")));
   for (const p of peers) {
     const stat = live.find(peer=>peer.publicKey===p.publicKey);
@@ -326,7 +346,7 @@ function peerPanel(s) {
       el("code",{},p.publicKey), text("AllowedIPs · " + p.allowedIPs.join(", ")),
       row(muted("PersistentKeepalive · " + p.keepalive + " s"), muted("RX "+bytes(stat?.rx||0)+"  /  TX "+bytes(stat?.tx||0))),
       row(muted(stat?.handshake ? stamp(stat.handshake) : "—"),
-        button(t("clearPSK"),()=>run("peer-clear-psk",{name:s.name,peer:p.publicKey}),"plain",!!s.pending))
+        button(t("clearPSK"),()=>run("peer-clear-psk",{name:s.name,peer:p.publicKey}),"plain",!!s.pending || !!s.live))
     ));
   }
   return container;
@@ -335,6 +355,7 @@ function profilePanel(s) {
   const name = s.name;
   if (!s.config) return box("panel",title(name),box("notice error",s.error || t("error")),text(t("repair")));
   const c = s.config;
+  const live = s.live || c;
   const pending = !!s.pending;
   const commands = actions();
   const boot = el("input",{type:"checkbox",checked:s.enabled,disabled:!s.enabled&&(!s.verified||s.draft||pending)});
@@ -348,10 +369,10 @@ function profilePanel(s) {
   const service = s.service.result || "unknown";
   const panel = box("panel",
     row(box("stack", row(el("h1",{},name),tag(s.up?t("up"):t("down"),s.up?"ok":""))),commands),
-    text((c.gateway?"Gateway":"Endpoint")+" · "+c.addresses.join(", ")),
+    text((live.gateway?"Gateway":"Endpoint")+" · "+live.addresses.join(", ")),
     metrics(s),
     box("metricline",actions(el("h3",{},t("service")),tag(t(service),service==="reachable"?"ok":service==="unreachable"?"warn":""),
-      muted((c.target || "—")+(s.service.at?" · "+stamp(s.service.at):""))),
+      muted((live.target || "—")+(s.service.at?" · "+stamp(s.service.at):""))),
       button(t("test"),()=>run("test",{name}),pending?"primary":"",!s.up)),
     box("metricline",check(t("boot"),boot),muted(s.verified&&!s.draft?t("verifyBoot"):t("bootHelp")))
   );
@@ -362,11 +383,11 @@ function profilePanel(s) {
     cards.append(box("notice",t("pending")+" "+left,
       actions(button(t("confirm"),()=>run("confirm",{name}),"primary",service!=="reachable"),
         button(t("cancel"),()=>run("cancel",{name})))));
-  } else if (s.draft) cards.append(box("notice",t("draft")));
+  } else if (s.draft) cards.append(box("notice",t("draft"), s.live ? text(t("liveHelp")) : null));
   if (c.dns?.length) cards.append(box("notice",t("dns")));
   if (s.retry && !s.up) commands.append(button(t("cancel"),()=>run("down",{name})));
   cards.append(panel,peerPanel(s),
-    box("panel stack",row(title(t("key")),button(t("copy"),()=>copy(s.publicKey))),el("code",{},s.publicKey),
+    box("panel stack",row(title(s.live ? t("draftKey") : t("key")),button(t("copy"),()=>copy(s.publicKey))),el("code",{},s.publicKey),
       row(el("h3",{},t("segment")),button(t("copy"),()=>copy(s.server))),el("pre",{},s.server)),
     box("panel stack",title(t("backups")),text(t("backupHelp")),
       actions(button(t("backup"),()=>run("backup",{name})),button(t("export"),()=>download(name)),
@@ -392,6 +413,7 @@ function render() {
     button(t("preflight"),()=>run("preflight",{},()=>show(t("preflightOK"))),"plain",!state.active),
     muted((state.system || "DSM 7.4 · r1000")+" · SynoWG "+state.version)));
   if (!state.active) main.append(box("notice",t("stopped")));
+  if (state.failedRelease) main.append(box("notice error",t("upgradeFailed") + " " + state.failedRelease));
   if (state.lastError) main.append(box("notice error",state.lastError,text(t("repair"))));
   const add = button(t("add"),()=>editProfile(null),"primary",!state.active);
   const importer = button(t("import"),importProfile,"importer",!state.active);
@@ -403,7 +425,7 @@ function render() {
   for (const s of items) {
     const item = button("",()=>{selected=s.name;render();},"tunnel"+(s.name===selected?" chosen":""));
     item.append(box("tunnel-name",el("strong",{},s.name),el("span",{className:"dot"+(s.up?" ok":"")},s.up?t("up"):t("down"))),
-      muted(s.config?.addresses?.[0]||"—"));
+      muted((s.live || s.config)?.addresses?.[0]||"—"));
     list.append(item);
   }
   list.append(add,importer);

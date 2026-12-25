@@ -30,8 +30,9 @@ if [[ ! -e $vm/prepared ]]; then
     number=$(shuf -i 1001-2147483647 -n 1)
     sed -i "s/__DECOMPRESSION_TYPE__/$number/" arch/x86/boot/compressed/head_64.S lib/synolib/syno_kexec_test.c
     for purpose in signing_key trusted_certificates untrusted_certificates; do
-        openssl req -quiet -new -x509 -newkey rsa:3072 -nodes -days 30 \
-            -subj "/CN=SynoWG QEMU $purpose/" -outform DER -out "certs/$purpose" -keyout /dev/null
+        openssl req -new -x509 -newkey rsa:3072 -nodes -days 30 \
+            -subj "/CN=SynoWG QEMU $purpose/" -outform DER -out "certs/$purpose" -keyout /dev/null \
+            2>"$vm/openssl.log"
     done
     touch "$vm/prepared"
 fi

@@ -21,6 +21,40 @@ type envelope struct {
 	Session *Session
 }
 
+// Reject unrelated fields before a request can authorize an action or enter the audit log.
+func (r Request) valid() bool {
+	if r.Name != "" && !validName(r.Name) || len(r.Config) > maxConfig || len(r.Target) > 64 ||
+		len(r.Peer) > 44 || len(r.Token) > 24 || len(r.ID) > 40 || len(r.Confirm) > 6 || len(r.Update) > maxBundle {
+		return false
+	}
+	switch r.Action {
+	case "new", "import", "edit":
+		r.Config, r.Target, r.Gateway = "", "", nil
+	case "target":
+		r.Target = ""
+	case "gateway":
+		r.Gateway = nil
+	case "peer-set":
+		r.Config = ""
+	case "peer-remove", "peer-clear-psk":
+		r.Peer = ""
+	case "up", "restart":
+		r.Token = ""
+	case "restore":
+		r.ID = ""
+	case "remove", "revoke":
+		r.Confirm = ""
+	case "upgrade":
+		r.Update = nil
+	case "status", "doctor", "logs", "preflight", "package-start", "package-stop", "helper-rollback",
+		"preview", "down", "test", "confirm", "cancel", "enable", "disable", "export", "backup", "rollback", "endpoint":
+	default:
+		return false
+	}
+	return r.Config == "" && r.Target == "" && r.Gateway == nil && r.Peer == "" &&
+		r.Token == "" && r.ID == "" && r.Confirm == "" && r.Update == nil
+}
+
 func peerCredentials(conn *net.UnixConn) (*syscall.Ucred, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
@@ -76,6 +110,7 @@ type server struct {
 	active    func() bool
 	exit      chan int
 	closing   bool
+	stopped   bool
 }
 
 func packageActive() bool {
@@ -85,16 +120,33 @@ func packageActive() bool {
 	return systemctl("is-active", "--quiet", "pkgctl-SynoWG.service") == nil
 }
 
+// The stop hook can arrive while systemd still reports an active unit. A subsequent
+// start merely clears that latch. The DSM unit must independently be active.
+func (s *server) running() bool {
+	if !s.active() {
+		s.stopped = false
+		return false
+	}
+	return !s.stopped
+}
+
 func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 	denied := Reply{Error: "access denied", Code: "FORBIDDEN"}
 	req := in.Request
+	if !req.valid() {
+		return Reply{Error: "invalid local request"}, 0
+	}
 	uid := cred.Uid
 	user := ""
 	if uid != 0 {
 		pkg, pkgOK := account("SynoWG")
-		if pkgOK && uid == pkg && req.Action == "package-stop" && in.Session == nil {
+		if pkgOK && uid == pkg && (req.Action == "package-stop" || req.Action == "package-start") && in.Session == nil {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			s.stopped = req.Action == "package-stop"
+			if !s.stopped {
+				return Reply{OK: true}, 0
+			}
 			if err := s.m.stopAll(); err != nil {
 				return Reply{Error: err.Error()}, 0
 			}
@@ -126,7 +178,7 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 			}
 		}
 	}
-	active := s.active()
+	active := s.running()
 	if active != s.m.active {
 		s.m.tick(active, time.Now())
 	}
@@ -134,6 +186,9 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 	case "revoke":
 		if req.Confirm != "REVOKE" && req.Confirm != "PURGE" {
 			return Reply{Error: "explicit REVOKE or PURGE confirmation required"}, 0
+		}
+		if err := verifyRemoval(); err != nil {
+			return Reply{Error: err.Error()}, 0
 		}
 		if err := s.m.stopAll(); err != nil {
 			return Reply{Error: err.Error()}, 0
@@ -153,8 +208,19 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		if err := s.inst.stageUpdate(req); err != nil {
 			return Reply{Error: err.Error()}, 0
 		}
+		next, err := readReleases()
+		if err != nil {
+			return Reply{Error: err.Error()}, 0
+		}
 		s.closing = true
-		return Reply{OK: true}, upgradeExit
+		return Reply{OK: true, ID: next.Pending}, upgradeExit
+	case "status":
+		reply := s.m.handle(req)
+		if state, err := readReleases(); err == nil {
+			reply.FailedRelease = state.Failed
+			reply.PreviousRelease = state.Previous
+		}
+		return reply, 0
 	default:
 		return s.m.handle(req), 0
 	}
@@ -225,6 +291,7 @@ func (i Installation) Serve() (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	storage.grant = state.Grant
 	if err = os.Chmod(runtimeDir, 0755); err != nil {
 		return 1, err
 	}
@@ -280,7 +347,7 @@ func (i Installation) Serve() (int, error) {
 		case now := <-ticker.C:
 			s.mu.Lock()
 			if !s.closing {
-				m.tick(s.active(), now)
+				m.tick(s.running(), now)
 			}
 			s.mu.Unlock()
 		}
@@ -318,6 +385,7 @@ func superviseOnce(r *releases) (int, error) {
 	if r.Pending != "" {
 		next := *r
 		next.Active, next.Previous, next.Pending = version, r.Active, ""
+		next.Failed = ""
 		if releaseNumber(version) > releaseNumber(r.Highest) {
 			next.Highest = version
 		}
@@ -355,7 +423,7 @@ func Supervise() error {
 			if r.Pending != r.Previous {
 				_ = os.RemoveAll(installDir + "/" + r.Pending)
 			}
-			r.Pending = ""
+			r.Failed, r.Pending = r.Pending, ""
 			if e := useVersion(r.Active); e != nil {
 				return e
 			}

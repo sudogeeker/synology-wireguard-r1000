@@ -3,7 +3,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := build
 .DELETE_ON_ERROR:
 .NOTPARALLEL:
-.PHONY: build test test-linux package release clean distclean verify-source
+.PHONY: build test test-linux test-qemu package release clean distclean verify-source
 
 GOFLAGS := -trimpath -buildvcs=false
 LDFLAGS := -s -w -buildid= -X main.version=$(VERSION)
@@ -29,6 +29,11 @@ test: build
 test-linux: build
 	bash tests/linux.sh
 
+test-qemu: package
+	npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+	bash tests/qemu/kernel.sh
+	bash tests/qemu/suite.sh
+
 package: build
 	python3 scripts/package.py "$(VERSION)"
 
@@ -39,4 +44,4 @@ clean:
 	rm -rf build/out build/stage artifacts
 
 distclean: clean
-	rm -rf build/cache build/sdk build/work
+	rm -rf build/cache build/sdk build/work tests/browser/node_modules

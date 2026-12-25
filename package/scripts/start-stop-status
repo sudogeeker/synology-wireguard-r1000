@@ -12,6 +12,9 @@ case "${1:-}" in
         cat "$boot" > "$tmp"
         mv -f "$tmp" "$state"
         # This is the low-privilege DSM app. Only the helper can report WireGuard state.
+        if [ -S /run/synowg/local.sock ]; then
+            "$SYNOPKG_PKGDEST/bin/synowg" package-start || :
+        fi
         ;;
     stop|killall)
         if [ -S /run/synowg/local.sock ]; then

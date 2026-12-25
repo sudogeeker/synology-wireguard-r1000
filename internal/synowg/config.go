@@ -285,12 +285,14 @@ func (c *Config) Validate(name string) error {
 		return errors.New("profile exceeds limits")
 	}
 	local := map[netip.Addr]bool{}
+	families := map[int]bool{}
 	for _, p := range c.Addresses {
 		ip := p.Addr()
 		if !private(p) || local[ip] || ip.Is6() && c.MTU < 1280 {
 			return errors.New("invalid address, duplicate address or IPv6 MTU")
 		}
 		local[ip] = true
+		families[ip.BitLen()] = true
 	}
 	keys := map[string]bool{}
 	var ranges []netip.Prefix
@@ -300,6 +302,9 @@ func (c *Config) Validate(name string) error {
 		}
 		keys[peer.PublicKey] = true
 		for _, p := range peer.Allowed {
+			if !families[p.Addr().BitLen()] {
+				return errors.New("AllowedIPs requires a tunnel address in the same IP family")
+			}
 			if !private(p) || p != p.Masked() || len(ranges) >= 256 {
 				return errors.New("invalid prefix or route limit")
 			}

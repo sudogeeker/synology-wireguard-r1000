@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -121,17 +122,22 @@ func (m *manager) routes(c *Config, owned string) ([]string, error) {
 	if g := c.Gateway; g != nil {
 		preview = append(preview, fmt.Sprintf("forward %s -> %s via %s, NAT=%t, per-link forwarding=%t",
 			g.Source, g.Network, g.LAN, g.NAT, g.Forward))
+	} else {
+		preview = append(preview, "endpoint: block transit via this interface, no NAT")
 	}
 	return preview, nil
 }
 
 type journal struct {
 	Alias           string
+	Temp            string
 	Index           int
 	Gateway         *Gateway
 	LANIndex        int
 	RestoreLAN      bool
+	GlobalForward   string
 	FilterOwned     bool
+	IPv6Owned       bool
 	NATOwned        bool
 	Complete        bool
 	TrialUntil      int64
@@ -158,29 +164,58 @@ func (m *manager) readJournal(name string) (*journal, error) {
 	}
 	var j journal
 	if err = json.Unmarshal(data, &j); err != nil || len(j.Alias) != 31 || !strings.HasPrefix(j.Alias, "synowg-") ||
-		j.Index <= 0 || j.Gateway != nil && !validName(j.Gateway.LAN) {
+		j.Index <= 0 || j.Gateway != nil && !validName(j.Gateway.LAN) ||
+		j.Temp != "" && (!validName(j.Temp) || !strings.HasPrefix(j.Temp, "swg") || len(j.Temp) != 14) {
 		return nil, errors.New("invalid ownership journal")
 	}
+	if j.TrialUntil != 0 && j.Complete {
+		p, err := m.store.load(name)
+		if err == nil && p.Verified && p.ConfirmedAlias == j.Alias {
+			j.commit()
+		}
+	}
 	return &j, nil
+}
+
+func (j *journal) commit() {
+	j.Draft = false
+	j.TrialUntil = 0
+	j.RestorePrevious = false
 }
 
 func (m *manager) drop(name string, j *journal) error {
 	l, err := m.verifyLink(name, j)
 	if err != nil {
+		// A replacement must not inherit our filtering policy. Its own link
+		// and routes remain outside the scope of this cleanup.
+		if j != nil && l.index != 0 && l.index != j.Index {
+			devices, lookup := net.Interfaces()
+			if lookup == nil && !slices.ContainsFunc(devices, func(d net.Interface) bool { return d.Index == j.Index }) {
+				if cleanup := m.removeFirewall(name, j); cleanup != nil {
+					return errors.Join(err, cleanup)
+				}
+				return errors.Join(err, removeFile(m.journalPath(name)))
+			}
+		}
 		return err
 	}
 	if j == nil {
 		return nil
 	}
-	if l.index != 0 {
-		if _, err = m.cmd("ip", "link", "del", "dev", name); err != nil {
+	delete(m.reach, name)
+	if l.index == 0 && j.Temp != "" {
+		l, err = m.verifyLink(j.Temp, j)
+		if err != nil {
 			return err
 		}
 	}
-	if j.Gateway != nil {
-		if err = m.removeGateway(name, j); err != nil {
+	if l.index != 0 {
+		if err = deleteLink(l.index); err != nil {
 			return err
 		}
+	}
+	if err = m.removeFirewall(name, j); err != nil {
+		return err
 	}
 	return removeFile(m.journalPath(name))
 }
@@ -216,10 +251,8 @@ func (m *manager) configure(name string, c *Config, j *journal) error {
 			return err
 		}
 	}
-	if c.Gateway != nil {
-		if err = m.installGateway(name, j); err != nil {
-			return err
-		}
+	if err = m.installFirewall(name, c, j); err != nil {
+		return err
 	}
 	if _, err = m.cmd("ip", "link", "set", "dev", name, "mtu", strconv.Itoa(c.MTU), "up"); err != nil {
 		return err
@@ -237,20 +270,73 @@ func (m *manager) configure(name string, c *Config, j *journal) error {
 	if err != nil || !l.up {
 		return errors.New("interface failed to come up")
 	}
-	actual, err := m.cmd("wg", "show", name, "peers")
-	if err != nil || len(strings.Fields(actual)) != len(c.Peers) {
-		return errors.New("peer count mismatch")
-	}
-	for _, peer := range c.Peers {
-		if !slices.Contains(strings.Fields(actual), peer.PublicKey) {
-			return errors.New("peer verification failed")
-		}
+	if err = m.verifyNetwork(name, j, c); err != nil {
+		return err
 	}
 	j.Complete = true
 	return m.writeJournal(name, j)
 }
 
+var errMissingState = errors.New("managed network state missing")
+
+func (m *manager) verifyNetwork(name string, j *journal, c *Config) error {
+	actual, err := m.cmd("wg", "show", name, "peers")
+	if err != nil {
+		return err
+	}
+	keys := strings.Fields(actual)
+	if len(keys) != len(c.Peers) {
+		return fmt.Errorf("%w: peer count mismatch", errMissingState)
+	}
+	routes := map[netip.Prefix]bool{}
+	for _, ipv6 := range []bool{false, true} {
+		if ipv6 && !j.IPv6Owned || !ipv6 && !j.FilterOwned {
+			continue
+		}
+		for _, r := range firewallRules(name, j, ipv6) {
+			if err := m.rule(ipv6, r, "-C"); err != nil {
+				if notFound(err) {
+					return fmt.Errorf("%w: %s rule", errMissingState, r.table)
+				}
+				return err
+			}
+		}
+		if c.NoRoutes {
+			continue
+		}
+		f := "-4"
+		if ipv6 {
+			f = "-6"
+		}
+		raw, err := m.cmd("ip", f, "route", "show", "table", "main", "dev", name)
+		if err != nil {
+			return err
+		}
+		actual, err := parseRoutes(raw)
+		if err != nil {
+			return err
+		}
+		for _, r := range actual {
+			routes[r.prefix] = true
+		}
+	}
+	for _, peer := range c.Peers {
+		if !slices.Contains(keys, peer.PublicKey) {
+			return fmt.Errorf("%w: peer verification failed", errMissingState)
+		}
+		for _, p := range peer.Allowed {
+			if !c.NoRoutes && !routes[p] {
+				return fmt.Errorf("%w: route %s", errMissingState, p)
+			}
+		}
+	}
+	return nil
+}
+
 func (m *manager) startLink(name string, c *Config, trial, draft, restore bool) error {
+	if err := m.store.space(); err != nil {
+		return err
+	}
 	if _, err := m.routes(c, ""); err != nil {
 		return err
 	}

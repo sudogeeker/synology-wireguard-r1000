@@ -1,0 +1,80 @@
+#!/bin/bash
+# Only the VM sees these separately built workers. The temporary private key stayed on the builder.
+set -euo pipefail
+[[ -e /synowg-lab && -d /updates && -b /dev/sata1 ]] || exit 1
+trap 'echo "SYNOWG TEST upgrade failed at $LINENO"' ERR
+admin=/usr/local/bin/synowg
+pkg=/var/packages/SynoWG
+package() {
+    su -s /bin/sh SynoWG -c "$pkg/scripts/$1 ${2:-}"
+}
+must_fail() {
+    if "$@" >/run/error 2>&1;then
+        echo "SYNOWG TEST unexpectedly accepted $1"
+        exit 1
+    fi
+}
+cp -r /fixture "$pkg"
+mkdir -p "$pkg/var"
+chown -R 103:103 "$pkg"
+package preinst
+package postinst
+package start-stop-status start
+touch /run/pkg.active
+/updates/initial authorize
+[[ $("$admin" --version) == 0.9.0-0000 ]]
+"$admin" new wg0 - <<'PROFILE'
+[Interface]
+Address = 10.77.0.2/32
+PROFILE
+config=/usr/local/etc/synowg/wg0.sealed
+sha256sum "$config" > /run/profile.sha256
+for account in SynoWG http;do
+    for item in /usr/local/libexec/synowg /usr/local/libexec/synowg/current/synowg \
+            /usr/local/libexec/synowg/current/wg /usr/local/libexec/synowg/current/wireguard.ko \
+            /etc/systemd/system/synowg-helper.service "$config";do
+        must_fail su -s /bin/sh "$account" -c "test -w $item"
+    done
+    must_fail su -s /bin/sh "$account" -c "test -r $config"
+    must_fail su -s /bin/sh "$account" -c "$pkg/target/bin/synowg status"
+done
+export SYNOPKG_PKG_STATUS=UPGRADE SYNOPKG_OLD_PKGVER=0.9.0-0000 SYNOPKG_PKGVER=1.0.0-0001
+package preupgrade
+rm -f /run/pkg.active
+package start-stop-status stop
+package preuninst
+package postuninst
+package preinst
+package postinst
+package postupgrade
+package start-stop-status start
+touch /run/pkg.active
+[[ $("$admin" --version) == 0.9.0-0000 ]]
+echo 'SYNOWG TEST SPK upgrade retained separately authorized helper, root files and controls protected'
+must_fail "$admin" upgrade /updates/invalid.swu
+grep -q 'untrusted' /run/error
+must_fail "$admin" upgrade /updates/previous.swu
+grep -q 'outdated' /run/error
+echo 'SYNOWG TEST unverified and obsolete update rejected'
+cp /etc.defaults/synoinfo.conf /run/compatible
+echo 'unique="synology_r1000nk_725+"' > /etc.defaults/synoinfo.conf
+must_fail "$admin" upgrade /updates/verified.swu
+grep -q 'previous version restored' /run/error
+[[ $("$admin" --version) == 0.9.0-0000 ]]
+"$admin" --json status | grep -q '"failedRelease":"1.0.0-0001"'
+mv /run/compatible /etc.defaults/synoinfo.conf
+echo 'SYNOWG TEST failed signed activation rolled back automatically'
+"$admin" upgrade /updates/verified.swu
+[[ $("$admin" --version) == 1.0.0-0001 ]]
+"$admin" preflight
+"$admin" helper-rollback
+[[ $("$admin" --version) == 0.9.0-0000 ]]
+must_fail "$admin" upgrade /updates/verified.swu
+grep -q 'outdated' /run/error
+sha256sum -c /run/profile.sha256
+echo 'SYNOWG TEST signed compatible update, explicit rollback and replay protection'
+"$admin" revoke
+sha256sum -c /run/profile.sha256
+[[ ! -e /etc/systemd/system/synowg-helper.service && ! -e /sys/module/wireguard ]]
+[[ ! -S /run/synowg/local.sock && ! -L $admin ]]
+echo 'SYNOWG TEST ordinary revocation retained encrypted keys, unloaded unshared owned module'

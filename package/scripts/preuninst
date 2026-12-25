@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 [ "${SYNOPKG_PKG_STATUS:-}" = UPGRADE ] && exit 0
-if [ -e /usr/local/libexec/synowg ] || [ -e /etc/systemd/system/synowg-helper.service ] ||
+if [ -e /usr/local/libexec/synowg ] || [ -L /usr/local/bin/synowg ] || [ -e /etc/systemd/system/synowg-helper.service ] ||
     [ -S /run/synowg/local.sock ]; then
     echo 'Revoke the local helper in SynoWG first, or run sudo synowg revoke.' >&2
     exit 1

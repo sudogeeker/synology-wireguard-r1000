@@ -274,21 +274,29 @@ func (m *manager) create(name string, j *journal) (err error) {
 	if _, err = m.cmd("ip", "link", "add", "dev", tmp, "type", "wireguard"); err != nil {
 		return fmt.Errorf("native WireGuard link creation failed: %w", err)
 	}
-	l, err := m.link(tmp)
-	if err != nil || l.index == 0 || l.kind != "wireguard" {
-		return errors.New("unexpected kernel interface type")
+	device, err := net.InterfaceByName(tmp)
+	if err != nil {
+		return errors.New("temporary interface disappeared")
 	}
-	j.Index = l.index
+	j.Index, j.Temp = device.Index, tmp
+	recorded := false
 	defer func() {
 		if err == nil {
 			return
 		}
-		check, e := m.link(tmp)
-		if e == nil && check.index == l.index && check.kind == "wireguard" {
-			_, cleanup := m.cmd("ip", "link", "del", "dev", tmp)
-			err = errors.Join(err, cleanup)
+		check, e := net.InterfaceByName(tmp)
+		if e == nil && check.Index == j.Index {
+			if cleanup := deleteLink(j.Index); cleanup != nil {
+				err = errors.Join(err, cleanup)
+			} else if recorded {
+				err = errors.Join(err, removeFile(m.journalPath(name)))
+			}
 		}
 	}()
+	l, err := m.link(tmp)
+	if err != nil || l.index != j.Index || l.kind != "wireguard" {
+		return errors.New("unexpected kernel interface type")
+	}
 	if _, err = m.cmd("ip", "link", "set", "dev", tmp, "alias", j.Alias); err != nil {
 		return err
 	}
@@ -298,7 +306,11 @@ func (m *manager) create(name string, j *journal) (err error) {
 	if err = m.writeJournal(name, j); err != nil {
 		return err
 	}
+	recorded = true
 	_, err = m.cmd("ip", "link", "set", "dev", tmp, "name", name)
+	if err == nil {
+		j.Temp = ""
+	}
 	return err
 }
 

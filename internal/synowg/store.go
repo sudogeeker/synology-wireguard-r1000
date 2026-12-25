@@ -53,12 +53,15 @@ type snapshot struct {
 
 // A single authenticated record is the atomic unit of configuration, rollback and boot policy.
 type profile struct {
-	Current  Settings
-	Draft    *Settings
-	Previous *Settings
-	Verified bool
-	Enabled  bool
-	Backups  []snapshot
+	Current   Settings
+	Draft     *Settings
+	Previous  *Settings
+	Verified  bool
+	Enabled   bool
+	BootGrant string
+	Backups   []snapshot
+	// The sealed record commits a trial even if the helper exits before journal cleanup.
+	ConfirmedAlias string
 }
 
 func (p *profile) candidate() Settings {
@@ -71,6 +74,7 @@ func (p *profile) candidate() Settings {
 type store struct {
 	dir, run string
 	seal     cipher.AEAD
+	grant    string
 }
 
 func privateDir(path string) error {
@@ -204,6 +208,9 @@ func (s *store) load(name string) (*profile, error) {
 	if p.Enabled && !p.Verified {
 		return nil, errors.New("unverified boot profile")
 	}
+	// Revocation destroys the installation's grant, while preserving encrypted keys.
+	// A later manual authorization cannot implicitly revive an old startup decision.
+	p.Enabled = p.Enabled && p.BootGrant == s.grant
 	return &p, nil
 }
 
@@ -218,6 +225,11 @@ func (s *store) save(name string, p *profile) error {
 	}
 	if p.Enabled && !p.Verified {
 		return errors.New("manual verification is required")
+	}
+	if p.Enabled {
+		p.BootGrant = s.grant
+	} else {
+		p.BootGrant = ""
 	}
 	plain, err := json.Marshal(p)
 	if err != nil {

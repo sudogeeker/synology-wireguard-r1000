@@ -35,7 +35,7 @@ func TestIsolatedLinux(t *testing.T) {
 			}
 			return false, nil
 		}
-		m.firewall = func(bool) error { return nil }
+		m.firewall = func(bool, *Gateway) error { return nil }
 		m.tick(true, time.Now())
 		return m
 	}
@@ -53,6 +53,8 @@ func TestIsolatedLinux(t *testing.T) {
 	}
 	initial := command("ip", "route", "show", "table", "main")
 	initialFW := command("iptables", "-S")
+	initialNAT := command("iptables", "-t", "nat", "-S")
+	initialIPv6 := command("ip6tables", "-S")
 	operation := func(r Request) Reply {
 		t.Helper()
 		reply := m.handle(r)
@@ -153,6 +155,47 @@ func TestIsolatedLinux(t *testing.T) {
 	}
 	t.Logf("real bidirectional peer traffic RX=%d TX=%d", st.Peers[0].RX, st.Peers[0].TX)
 	checkForward("0")
+	if command("iptables", "-t", "nat", "-S") != initialNAT {
+		t.Fatal("endpoint created NAT")
+	}
+	second := func(action string) Reply {
+		t.Helper()
+		return operation(Request{Action: action, Name: "wg1"})
+	}
+	operation(Request{Action: "new", Name: "wg1", Config: "[Interface]\nAddress = fd77::2/128\n"})
+	v6Key := do("status").Interfaces[1].PublicKey
+	server(filepath.Join(bin, "wg"), "set", "wgserver", "peer", v6Key, "allowed-ips", "fd77::2/128")
+	peer := fmt.Sprintf("[Peer]\nPublicKey = %s\nAllowedIPs = fd77::1/128\nEndpoint = 198.18.0.2:51820\n", public)
+	operation(Request{Action: "peer-set", Name: "wg1", Config: peer})
+	operation(Request{Action: "target", Name: "wg1", Target: "fd77::1"})
+	preview := second("preview")
+	operation(Request{Action: "up", Name: "wg1", Token: preview.Token})
+	second("test")
+	second("confirm")
+	server("ping6", "-c", "1", "-W", "3", "fd77::2")
+	do("test")
+	second("down")
+	operation(Request{Action: "peer-remove", Name: "wg1", Peer: public})
+	operation(Request{Action: "remove", Name: "wg1", Confirm: "PURGE"})
+	if command("ip6tables", "-S") != initialIPv6 {
+		t.Fatal("IPv6 firewall leak")
+	}
+	t.Log("concurrent IPv4 and IPv6 tunnels, fresh keys, peer editing and scoped cleanup verified")
+	operation(Request{Action: "target", Name: "wg0", Target: "10.77.0.1:9"})
+	if s := now(); s.Live == nil || s.Live.Target != "10.77.0.1" || s.Config.Target != "10.77.0.1:9" {
+		t.Fatal("draft presented as the live service")
+	}
+	preview = do("preview")
+	do("doctor")
+	operation(Request{Action: "up", Name: "wg0", Token: preview.Token})
+	failed(Request{Action: "test", Name: "wg0"})
+	if s := now(); s.Service.Result != "unreachable" || s.Peers[0].State != "recent" {
+		t.Fatal("closed service and absent handshake conflated")
+	}
+	do("cancel")
+	do("rollback")
+	do("test")
+	t.Log("unreachable TCP service with a valid handshake correctly distinguished")
 	apply("restart")
 	up(true)
 	do("down")
@@ -170,6 +213,21 @@ func TestIsolatedLinux(t *testing.T) {
 	command("ip", "link", "del", "wg0")
 	m.tick(true, time.Now())
 	up(true)
+	command("ip", "route", "del", "10.77.0.1/32", "dev", "wg0")
+	m.tick(true, time.Now().Add(40*time.Second))
+	if !strings.Contains(command("ip", "route", "get", "10.77.0.1"), "dev wg0") {
+		t.Fatal("lost route did not recover")
+	}
+	j, err := m.readJournal("wg0")
+	if err != nil || j == nil {
+		t.Fatal("missing ownership data")
+	}
+	filter, _ := chains(j)
+	command("iptables", "-D", "FORWARD", "-i", "wg0", "-j", filter)
+	m.tick(true, time.Now().Add(80*time.Second))
+	do("test")
+	do("doctor")
+	t.Log("recovered missing managed route and transit guard")
 	do("disable")
 	do("disable")
 	m.tick(false, time.Now())
@@ -228,9 +286,42 @@ func TestIsolatedLinux(t *testing.T) {
 	apply("up")
 	do("test")
 	do("confirm")
+	if readValue(forwardPath("ipv4", "wg0")) != "0" || command("iptables", "-t", "nat", "-S") != initialNAT {
+		t.Fatal("endpoint forwarding or NAT active")
+	}
+	command("iptables", "-P", "FORWARD", "ACCEPT")
+	if _, err = m.cmd("ip", "netns", "exec", "server", "ping", "-c", "1", "-W", "1", "192.168.54.2"); err == nil {
+		t.Fatal("endpoint forwarded to the LAN")
+	}
+	command("iptables", "-P", "FORWARD", "DROP")
 	do("down")
 	checkForward("1")
+	if command("iptables", "-S") != initialFW {
+		t.Fatal("endpoint firewall leak")
+	}
 	t.Log("scoped gateway and NAT, LAN reachability and forwarding originally 0 and 1 verified")
+	apply("up")
+	owned, err := m.readJournal("wg0")
+	if err != nil || owned == nil {
+		t.Fatal("missing replacement fixture")
+	}
+	command("ip", "link", "del", "wg0")
+	command("ip", "link", "add", "wg0", "type", "wireguard")
+	failed(Request{Action: "down", Name: "wg0"})
+	command("ip", "link", "show", "wg0")
+	if command("iptables", "-S") != initialFW {
+		t.Fatal("replacement inherited old transit guard")
+	}
+	if err = deleteLink(owned.Index); err != nil {
+		t.Fatal(err)
+	}
+	command("ip", "link", "show", "wg0")
+	command("ip", "link", "del", "wg0")
+	do("down")
+	if command("iptables", "-S") != initialFW {
+		t.Fatal("stale ownership left firewall state")
+	}
+	t.Log("same-name replacement protected by kernel interface index")
 	status, _ := json.Marshal(do("status"))
 	for _, secret := range []string{key, psk} {
 		for _, text := range []string{string(status), do("export").Text, do("logs").Text, readValue(filepath.Join(s.dir, "wg0.sealed"))} {

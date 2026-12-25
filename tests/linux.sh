@@ -50,6 +50,8 @@ ip -n server addr add 10.77.0.1/32 dev wgserver
 ip -n server link set wgserver up
 ip -n server route add 10.77.0.2/32 dev wgserver
 ip -n server route add 192.168.54.0/24 dev wgserver
+ip -n server -6 address add fd77::1/128 dev wgserver nodad
+ip -n server -6 route add fd77::2/128 dev wgserver
 iptables -P FORWARD DROP
 iptables -A FORWARD -i client -o eth0 -j DROP
 echo 0 > /proc/sys/net/ipv4/ip_forward
@@ -59,6 +61,7 @@ export SYNOWG_TEST_BIN=$tmp
 test "$(ip route show default | xargs)" = 'default via 198.18.0.2 dev client'
 iptables -C FORWARD -i client -o eth0 -j DROP
 if iptables-save | grep -Eq 'SW[FN][0-9a-f]{14}';then exit 1;fi
+if ip6tables-save | grep -Eq 'SW[FN][0-9a-f]{14}';then exit 1;fi
 ip netns del server
 ip netns del home
 ISOLATED

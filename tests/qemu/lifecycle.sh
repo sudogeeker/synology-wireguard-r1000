@@ -4,6 +4,16 @@ set -euo pipefail
 [[ -e /synowg-lab && -b /dev/sata1 ]] || exit 1
 trap 'echo "SYNOWG TEST failure at line $LINENO"; if [[ -f /run/error ]];then cat /run/error;fi' ERR
 phase=$1
+browser=false
+case "$phase" in
+    gui) browser=true; phase=install ;;
+    gui2) browser=true; phase=boot2 ;;
+    guirevoke) browser=true; phase=revoke ;;
+esac
+if $browser;then
+    # shellcheck source=tests/qemu/bridge.sh
+    source /bridge.sh
+fi
 pkg=/var/packages/SynoWG
 admin=/usr/local/bin/synowg
 app=$pkg/target
@@ -36,6 +46,9 @@ buildnumber="90080"
 smallfixnumber="2"
 EOF
 echo "SynoWG lab service" > /srv/index.html
+if [[ $phase != delay ]];then
+    echo "198.18.0.2 server.test" > /etc/hosts
+fi
 chmod 755 /usr/local /etc/systemd/system /var/packages /var /usr /etc /usr/bin /srv
 export SYNOPKG_PKGDEST=$app SYNOPKG_PKGVAR=$pkg/var SYNOPKG_DSM_ARCH=r1000
 export SYNOPKG_PKGVER=1.0.0-0001 SYNOPKG_PKG_STATUS=START
@@ -44,6 +57,7 @@ export GATEWAY_INTERFACE=CGI/1.1 SERVER_PORT=5001 HTTP_ORIGIN=https://nas.test:5
 export SCRIPT_NAME=/webman/3rdparty/SynoWG/index.cgi SERVER_NAME=nas.test REQUEST_URI=/webman/3rdparty/SynoWG/index.cgi
 export REMOTE_ADDR=192.0.2.2 REMOTE_PORT=50102 SERVER_ADDR=192.0.2.1 CONTENT_TYPE=application/json HTTP_X_SYNOWG=1
 export HTTP_COOKIE=id=test-admin-a
+if [[ $phase == upgrade ]];then exec /bin/bash /upgrade.sh;fi
 package() {
     su -s /bin/sh SynoWG -c "$pkg/scripts/$1 ${2:-}"
 }
@@ -99,6 +113,7 @@ if [[ $phase == install ]];then
     rpc '{"action":"up","name":"wg0"}'
     expect '"ok":false'
     echo 'SYNOWG TEST SPK as package UID, pre-authorization read only'
+    if $browser;then browser_page setup;fi
     cp "$app/bin/synowg" /root/authorize
     chmod 0700 /root/authorize
     echo "$(cat /expected.sha)  /root/authorize" | sha256sum -c -
@@ -108,8 +123,12 @@ if [[ $phase == install ]];then
     assert_absent
     mv /run/udp_tunnel.ko /lib/modules/udp_tunnel.ko
     : > /run/error
-    /root/authorize authorize
-    /root/authorize authorize
+    # The lab is already UID 0. Exercise the exact release command with a local sudo fixture.
+    sudo() { [[ $1 == /bin/sh && $2 == -eu && $# == 2 ]] && "$@"; }
+    # shellcheck disable=SC1091
+    source /authorize.sh
+    # shellcheck disable=SC1091
+    source /authorize.sh
     rm /root/authorize
     echo 'SYNOWG TEST missing dependency rollback, initial and repeat authorization'
 else
@@ -133,11 +152,24 @@ if [[ $phase == disabled || $phase == revoke ]];then
     [[ ! -e /sys/class/net/wg0 ]]
     echo 'SYNOWG TEST disabled tunnel remains down on boot'
     if [[ $phase == disabled ]];then exit 0;fi
-    rpc '{"action":"revoke","confirm":"PURGE"}'
-    expect '"code":"LOGIN_AGAIN"'
-    HTTP_COOKIE=id=test-admin-b call '{"action":"revoke","confirm":"PURGE"}'
+    "$admin" preflight
+    ip netns add other
+    ip -n other link add shared0 type wireguard
+    test "$(cat /sys/module/wireguard/refcnt)" -gt 0
+    if package preuninst;then exit 1;fi
+    if $browser;then
+        browser_page revoke
+    else
+        rpc '{"action":"revoke","confirm":"PURGE"}'
+        expect '"code":"LOGIN_AGAIN"'
+        HTTP_COOKIE=id=test-admin-b call '{"action":"revoke","confirm":"PURGE"}'
+    fi
     wait_for test ! -e /usr/local/libexec/synowg
     assert_absent
+    ip -n other link show shared0 > /dev/null
+    ip netns exec other wg show shared0 public-key > /dev/null
+    ip netns del other
+    echo 'SYNOWG TEST retained shared module for a peer in another namespace'
     export SYNOPKG_PKG_STATUS=UNINSTALL
     package start-stop-status stop
     package preuninst
@@ -145,6 +177,12 @@ if [[ $phase == disabled || $phase == revoke ]];then
     rm -rf "$pkg"
     echo 'SYNOWG TEST GUI revocation, explicit purge and uninstall'
     exit 0
+fi
+if [[ $phase == delay ]];then
+    wait_for grep -q "wg0 retry failed" /usr/local/etc/synowg/events.log
+    [[ ! -e /sys/class/net/wg0 ]]
+    echo "198.18.0.2 server.test" > /etc/hosts
+    echo 'SYNOWG TEST deferred DNS resolution, incomplete interface removed and retry scheduled'
 fi
 if [[ $phase == install ]];then
     HTTP_COOKIE=id=test-user rpc '{"action":"status"}'
@@ -157,10 +195,12 @@ if [[ $phase == install ]];then
     expect '"moduleReady":true'
     rpc '{"action":"import","name":"wg0","config":"[Interface]\nPostUp = false\n"}'
     expect '"ok":false'
-    call '{"action":"new","name":"wg0","config":"[Interface]\nAddress = 10.77.0.2/32\nMTU = 1392\n"}'
-    action status
-    extract publicKey > /volume/client.pub
-    echo 'SYNOWG TEST non-admin, expired session, cross-origin and hook rejected, NAS key generated'
+    if ! $browser;then
+        call '{"action":"new","name":"wg0","config":"[Interface]\nAddress = 10.77.0.2/32\nMTU = 1392\n"}'
+        action status
+        extract publicKey > /volume/client.pub
+    fi
+    echo 'SYNOWG TEST non-admin, expired session, cross-origin and hook rejected'
 fi
 ip link set lo up
 insmod /lib/modules/veth.ko
@@ -179,18 +219,26 @@ if [[ $phase == install ]];then
     wg genkey > /volume/server.key
     wg pubkey < /volume/server.key > /volume/server.pub
     umask 022
-    call "{\"action\":\"edit\",\"name\":\"wg0\",\"target\":\"10.77.0.1\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32\\nPersistentKeepalive = 25\\nEndpoint = 198.18.0.2:51820\\n\"}"
+fi
+if [[ $phase == install ]] && ! $browser;then
+    call "{\"action\":\"edit\",\"name\":\"wg0\",\"target\":\"10.77.0.1\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32\\nPersistentKeepalive = 25\\nEndpoint = server.test:51820\\n\"}"
     rpc '{"action":"enable","name":"wg0"}'
     expect '"ok":false'
-else
+elif [[ $phase != install ]];then
     wait_for test -e /sys/class/net/wg0
 fi
 peer ip link add wgserver type wireguard
 peer ip addr add 10.77.0.1/32 dev wgserver
-peer wg set wgserver private-key /volume/server.key listen-port 51820 peer "$(cat /volume/client.pub)" allowed-ips 10.77.0.2/32,192.168.54.0/24 endpoint 198.18.0.1:51821
+peer wg set wgserver private-key /volume/server.key listen-port 51820
+if [[ -s /volume/client.pub ]];then
+    peer wg set wgserver peer "$(cat /volume/client.pub)" allowed-ips 10.77.0.2/32,192.168.54.0/24
+fi
 peer ip link set wgserver up
 peer ip route add 10.77.0.2/32 dev wgserver
-if [[ $phase == install ]];then
+if [[ $phase == install ]] && $browser;then
+    browser_page configure "$(cat /volume/server.pub)"
+    echo 'SYNOWG TEST Chromium used packaged CGI for configuration, handshake, confirmation, startup and backup'
+elif [[ $phase == install ]];then
     action preview
     ticket=$(extract token)
     call "{\"action\":\"up\",\"name\":\"wg0\",\"token\":\"$ticket\"}"
@@ -214,8 +262,60 @@ peer wg show wgserver latest-handshakes | awk '$2>0 {ok=1}END{exit !ok}'
 peer wg show wgserver transfer | awk '$2>0 && $3>0 {print "SYNOWG TEST peer RX", $2, "TX", $3;ok=1} END{exit !ok}'
 ip route show default | grep 'via 198.18.0.2 dev eth0'
 echo "SYNOWG TEST peer handshake, bidirectional data and NAS lab HTTP service OK"
+if [[ $phase == delay ]];then
+    index=$(cat /sys/class/net/wg0/ifindex)
+    peer ip link set wan down
+    sleep 7
+    peer ip link set wan up
+    wait_for peer ping -c 1 -W 2 10.77.0.2
+    test "$index" = "$(cat /sys/class/net/wg0/ifindex)"
+    echo 'SYNOWG TEST network reconnected without rebuilding the tunnel'
+    ip link del wg0
+    wait_for test -e /sys/class/net/wg0
+    test "$index" != "$(cat /sys/class/net/wg0/ifindex)"
+    wait_for peer ping -c 1 -W 2 10.77.0.2
+    echo 'SYNOWG TEST recovered disappeared interface and handshake'
+fi
+if [[ $phase == gateway || $phase == trial ]];then
+    ip netns add home
+    ip link add lan0 type veth peer name pc
+    ip link set pc netns home
+    ip addr add 192.168.54.1/24 dev lan0
+    ip link set lan0 up
+    ip -n home addr add 192.168.54.2/24 dev pc
+    ip -n home link set lo up
+    ip -n home link set pc up
+    peer ip route add 192.168.54.0/24 dev wgserver
+    forward=$(cat /proc/sys/net/ipv4/ip_forward)
+    lan_forward=$(cat /proc/sys/net/ipv4/conf/lan0/forwarding)
+    "$admin" gateway wg0 lan0 10.77.0.1/32 192.168.54.0/24 --forward --nat
+    "$admin" up wg0
+    "$admin" test wg0
+    peer ping -c 2 -W 4 192.168.54.2
+    test "$forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
+    iptables -t nat -S | grep -q MASQUERADE
+    if [[ $phase == trial ]];then
+        for _ in $(seq 1 135); do
+            if grep -q "wg0 timeout ok" /usr/local/etc/synowg/events.log;then break;fi
+            sleep 1
+        done
+        grep -q "wg0 timeout ok" /usr/local/etc/synowg/events.log
+        echo 'SYNOWG TEST actual 120 s confirmation deadline restored previous endpoint'
+    else
+        "$admin" cancel wg0
+    fi
+    "$admin" rollback wg0
+    "$admin" test wg0
+    test "$forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
+    test "$lan_forward" = "$(cat /proc/sys/net/ipv4/conf/lan0/forwarding)"
+    # The recovered endpoint should have only its current transit guard.
+    test "$(iptables -S | grep -c '^-N SWF')" = 1
+    iptables -S | grep -q '^-A SWF.*-j DROP'
+    if iptables -t nat -S | grep -q SWN;then exit 1;fi
+    echo 'SYNOWG TEST scoped NAT, LAN access, per-link forwarding and gateway rollback'
+fi
 if [[ $phase == boot2 ]];then
-    action disable
+    if $browser;then browser_page disable;else action disable;fi
     echo 'SYNOWG TEST boot disabled by administrator CGI'
 fi
 rm -f /run/pkg.active
@@ -223,5 +323,6 @@ package start-stop-status stop
 wait_for test ! -e /sys/class/net/wg0
 sleep 6
 test ! -e /sys/class/net/wg0
+if iptables -S | grep -q SWF;then exit 1;fi
 echo 'SYNOWG TEST package stop persists and key retained'
 test -f /usr/local/etc/synowg/wg0.sealed

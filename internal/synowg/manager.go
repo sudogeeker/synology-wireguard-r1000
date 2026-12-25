@@ -24,32 +24,33 @@ type Request struct {
 }
 
 type Reply struct {
-	OK         bool     `json:"ok"`
-	Error      string   `json:"error,omitempty"`
-	Code       string   `json:"code,omitempty"`
-	Version    string   `json:"version,omitempty"`
-	Installed  bool     `json:"installed"`
-	Active     bool     `json:"active"`
-	Module     bool     `json:"moduleReady"`
-	System     string   `json:"system,omitempty"`
-	LastError  string   `json:"lastError,omitempty"`
-	Interfaces []Status `json:"interfaces,omitempty"`
-	Routes     []string `json:"routes,omitempty"`
-	Token      string   `json:"token,omitempty"`
-	Text       string   `json:"text,omitempty"`
-	ID         string   `json:"id,omitempty"`
-	Repair     string   `json:"repair,omitempty"`
+	OK              bool     `json:"ok"`
+	Error           string   `json:"error,omitempty"`
+	Code            string   `json:"code,omitempty"`
+	Version         string   `json:"version,omitempty"`
+	Installed       bool     `json:"installed"`
+	Active          bool     `json:"active"`
+	Module          bool     `json:"moduleReady"`
+	System          string   `json:"system,omitempty"`
+	LastError       string   `json:"lastError,omitempty"`
+	Interfaces      []Status `json:"interfaces,omitempty"`
+	Routes          []string `json:"routes,omitempty"`
+	Token           string   `json:"token,omitempty"`
+	Text            string   `json:"text,omitempty"`
+	ID              string   `json:"id,omitempty"`
+	FailedRelease   string   `json:"failedRelease,omitempty"`
+	PreviousRelease string   `json:"previousRelease,omitempty"`
 }
 
 type preview struct {
-	token  string
-	until  time.Time
-	action string
+	token string
+	until time.Time
 }
 
 type retry struct {
 	delay time.Duration
 	next  time.Time
+	audit time.Time
 }
 
 type manager struct {
@@ -59,7 +60,7 @@ type manager struct {
 	expectedModule    []byte
 	platform          func() (string, error)
 	module            func() (bool, error)
-	firewall          func(bool) error
+	firewall          func(ipv6 bool, gateway *Gateway) error
 	ready, active     bool
 	system, lastError string
 	previews          map[string]preview
@@ -262,7 +263,7 @@ func (m *manager) edit(req Request, p *profile) error {
 	return m.staged(name, p, c)
 }
 
-func (m *manager) preview(name string, p *profile) (Reply, error) {
+func (m *manager) preview(name string, p *profile, issueTicket bool) (Reply, error) {
 	c, err := p.candidate().config(name)
 	if err != nil {
 		return Reply{}, err
@@ -280,7 +281,7 @@ func (m *manager) preview(name string, p *profile) (Reply, error) {
 	}
 	list, err := m.routes(c, owned)
 	rep := Reply{Routes: list}
-	if err == nil {
+	if err == nil && issueTicket {
 		rep.Token = nonce()
 		m.previews[name] = preview{token: rep.Token, until: time.Now().Add(2 * time.Minute)}
 	}
@@ -297,7 +298,7 @@ func (m *manager) up(req Request, p *profile) error {
 	if err != nil {
 		return err
 	}
-	if j != nil && j.Complete && l.up && req.Action == "up" && (p.Draft == nil || j.Draft) {
+	if j != nil && j.Complete && l.up && (req.Action == "up" || j.TrialUntil != 0) && (p.Draft == nil || j.Draft) {
 		return nil
 	}
 	if j != nil && j.TrialUntil != 0 {
@@ -336,7 +337,7 @@ func (m *manager) up(req Request, p *profile) error {
 	err = m.startLink(name, c, trial, p.Draft != nil, restore)
 	if err != nil {
 		if restore {
-			err = errors.Join(err, m.restoreLink(name, p))
+			err = errors.Join(err, m.restoreOrRetry(name, p))
 		}
 		return err
 	}
@@ -356,10 +357,17 @@ func (m *manager) restoreLink(name string, p *profile) error {
 		return errors.New("cleanup required before recovery")
 	}
 	if err = m.startLink(name, c, false, false, false); err != nil {
+		return err
+	}
+	m.wanted[name] = retry{}
+	return nil
+}
+
+func (m *manager) restoreOrRetry(name string, p *profile) error {
+	if err := m.restoreLink(name, p); err != nil {
 		m.later(name, err)
 		return fmt.Errorf("previous profile recovery pending: %w", err)
 	}
-	m.wanted[name] = retry{}
 	return nil
 }
 
@@ -386,7 +394,7 @@ func (m *manager) cancel(name string, j *journal) error {
 		if err != nil {
 			return err
 		}
-		return m.restoreLink(name, p)
+		return m.restoreOrRetry(name, p)
 	}
 	return nil
 }
@@ -405,12 +413,22 @@ func (m *manager) confirm(name string, p *profile) error {
 	if j.TrialUntil <= time.Now().Unix() {
 		return errors.Join(errors.New("confirmation expired"), m.cancel(name, j))
 	}
-	if !m.reach[name].fresh() {
+	if !m.reach[name].fresh() || m.reach[name].alias != j.Alias {
 		return errors.New("test the peer service and verify a fresh handshake first")
 	}
 	l, err := m.verifyLink(name, j)
 	if err != nil || !l.up {
 		return errors.New("interface is down")
+	}
+	c, err := p.candidate().config(name)
+	if err != nil {
+		return err
+	}
+	if err = m.verifyNetwork(name, j, c); err != nil {
+		return err
+	}
+	if err = m.verifyHandshake(name, c); err != nil {
+		return err
 	}
 	if j.Draft {
 		if p.Draft == nil {
@@ -425,13 +443,16 @@ func (m *manager) confirm(name string, p *profile) error {
 		p.Enabled = false
 	}
 	p.Verified = true
+	p.ConfirmedAlias = j.Alias
 	if err = m.store.save(name, p); err != nil {
 		return err
 	}
-	j.Draft = false
-	j.TrialUntil = 0
-	j.RestorePrevious = false
-	return m.writeJournal(name, j)
+	j.commit()
+	if err = m.writeJournal(name, j); err != nil {
+		// readJournal can reconstruct this state from the atomic profile commit.
+		m.store.event(name, "journal-sync", false)
+	}
+	return nil
 }
 
 func (m *manager) routeRequest(req Request) (Reply, error) {
@@ -458,7 +479,7 @@ func (m *manager) routeRequest(req Request) (Reply, error) {
 	case "new", "import", "edit", "peer-set", "peer-remove", "peer-clear-psk", "gateway", "endpoint", "target", "rollback", "restore":
 		return Reply{}, m.edit(req, p)
 	case "preview":
-		return m.preview(name, p)
+		return m.preview(name, p, true)
 	case "up", "restart":
 		return Reply{}, m.up(req, p)
 	case "test":
@@ -480,17 +501,32 @@ func (m *manager) routeRequest(req Request) (Reply, error) {
 		if enable && (!p.Verified || p.Draft != nil || j != nil && j.TrialUntil != 0) {
 			return Reply{}, errors.New("verify and confirm the current profile before enabling boot")
 		}
-		if !enable {
-			if j != nil {
-				j.Recover = false
-				if err = m.writeJournal(name, j); err != nil {
-					return Reply{}, err
-				}
+		if enable {
+			if _, err = m.verifyLink(name, j); err != nil {
+				return Reply{}, err
 			}
-			delete(m.wanted, name)
+		}
+		changeJournal := j != nil && j.Recover != enable
+		if changeJournal {
+			j.Recover = enable
+			if err = m.writeJournal(name, j); err != nil {
+				return Reply{}, err
+			}
 		}
 		p.Enabled = enable
-		return Reply{}, m.store.save(name, p)
+		if err = m.store.save(name, p); err != nil {
+			if changeJournal {
+				j.Recover = !enable
+				err = errors.Join(err, m.writeJournal(name, j))
+			}
+			return Reply{}, err
+		}
+		if !enable {
+			delete(m.wanted, name)
+		} else if j != nil {
+			m.wanted[name] = retry{}
+		}
+		return Reply{}, nil
 	case "backup":
 		id := time.Now().UTC().Format("20060102T150405.000000000Z")
 		p.Backups = append(p.Backups, snapshot{ID: id, Settings: p.Current})
@@ -543,8 +579,17 @@ func (m *manager) handle(req Request) (result Reply) {
 					err = errors.Join(err, fmt.Errorf("%s: %s", s.Name, s.Error))
 				}
 				if p, e := m.store.load(s.Name); e == nil {
-					if _, e = m.preview(s.Name, p); e != nil {
+					if _, e = m.preview(s.Name, p, false); e != nil {
 						err = errors.Join(err, e)
+					}
+					if s.Up && s.Config != nil {
+						active := s.Config
+						if s.Live != nil {
+							active = s.Live
+						}
+						if j, e := m.readJournal(s.Name); e == nil && j != nil {
+							err = errors.Join(err, m.verifyNetwork(s.Name, j, active))
+						}
 					}
 				}
 			}
@@ -570,8 +615,7 @@ func (m *manager) handle(req Request) (result Reply) {
 	} else if req.Action != "status" && req.Action != "preview" {
 		delete(m.failures, req.Name)
 	}
-	if req.Action != "status" && req.Action != "logs" && req.Action != "export" &&
-		strings.IndexFunc(req.Action, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r == '-') }) == -1 && len(req.Action) <= 16 {
+	if req.Action != "status" && req.Action != "logs" && req.Action != "export" && req.valid() {
 		m.store.event(req.Name, req.Action, err == nil)
 	}
 	return result

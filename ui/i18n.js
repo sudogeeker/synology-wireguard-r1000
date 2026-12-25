@@ -9,9 +9,9 @@ const messages = {
   ],
   verify: ["核對發行版本與摘要", "核对发布版本与摘要", "Check the release and digest"],
   verifyHelp: [
-    "在另一個可信任的瀏覽器開啟私人 GitHub Release，核對 SHA256SUMS 的 synowg 項目和下方完整摘要。請使用已獨立驗證的命令，摘要不同時停止。",
-    "在另一个可信浏览器打开私有 GitHub Release，核对 SHA256SUMS 的 synowg 条目和下方完整摘要。请使用已独立验证的命令，摘要不同时停止。",
-    "Open the private GitHub Release in a separate trusted browser. Compare the full synowg entry in SHA256SUMS with this digest. Run the command only after verifying it independently."
+    "從可信任裝置開啟 GitHub Release。使用獨立取得的專案公鑰驗證 SHA256SUMS.sig，核對 synowg 的完整摘要及 authorize.sh 的內容。驗證通過後再執行指令。",
+    "从可信设备打开 GitHub Release。使用独立取得的项目公钥验证 SHA256SUMS.sig，核对 synowg 的完整摘要及 authorize.sh 的内容。验证通过后再执行命令。",
+    "Open the GitHub Release on a trusted device. Verify SHA256SUMS.sig with an independently obtained project key. Compare the entire synowg digest and the contents of authorize.sh before running it."
   ],
   setupCommand: ["在 NAS 管理員終端機執行一次", "在 NAS 管理员终端执行一次", "Run once in the NAS administrator terminal"],
   setupEnd: [
@@ -34,6 +34,11 @@ const messages = {
   checking: ["檢查中…","检查中…","Checking…"],
   check: ["重新檢查","重新检查","Check again"],
   ready: ["模組就緒","模块就绪","Module ready"],
+  removed: ["已確認管理工具與服務入口移除","已确认管理工具与服务入口移除","Helper and service removal verified"],
+  updated: ["管理工具已切換至","管理工具已切换至","Helper is now running"],
+  upgradeFailed: ["已退回可用版本。啟動失敗的版本為","已回退到可用版本。启动失败的版本为","Restored the working helper after a failed start of"],
+  liveHelp: ["下方狀態及 Peer 顯示運行中的設定。按編輯可查看草稿。","下方状态及 Peer 显示运行中的设置。点击编辑可查看草稿。","Status and peers show the running settings. Choose Edit to review the draft."],
+  draftKey: ["草稿的 NAS 公鑰","草稿的 NAS 公钥","NAS public key for the draft"],
   unchecked: ["模組待檢查","模块待检查","Module unverified"],
   preflight: ["檢查核心","检查内核","Check kernel"],
   preflightOK: ["核心檢查通過","内核检查通过","Kernel checks passed"],

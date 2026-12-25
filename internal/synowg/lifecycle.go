@@ -55,6 +55,9 @@ func (m *manager) boot() error {
 				m.failures[name] = err.Error()
 				continue
 			}
+			if j.RestorePrevious && j.Recover {
+				m.wanted[name] = retry{}
+			}
 		} else if j.Recover {
 			m.wanted[name] = retry{}
 		}
@@ -73,17 +76,20 @@ func (m *manager) boot() error {
 	return nil
 }
 
-func (m *manager) recoverLink(name string) error {
+func (m *manager) recoverLink(name string, audit bool) error {
 	j, err := m.readJournal(name)
 	if err != nil {
 		return err
 	}
 	l, err := m.verifyLink(name, j)
 	if err != nil {
+		if j != nil && l.index != 0 && l.index != j.Index {
+			return errors.Join(err, m.drop(name, j))
+		}
 		return err
 	}
-	if j != nil && j.Complete && l.up {
-		// WireGuard owns reconnects and idle peers. Packet inactivity is not a link failure.
+	running := j != nil && j.Complete && l.up
+	if running && (!audit || j.TrialUntil != 0) {
 		return nil
 	}
 	if j != nil && j.TrialUntil != 0 {
@@ -91,7 +97,19 @@ func (m *manager) recoverLink(name string) error {
 	}
 	p, err := m.store.load(name)
 	if err != nil {
-		return err
+		return errors.Join(err, m.drop(name, j))
+	}
+	if running {
+		// Inactivity never triggers recovery. Only a confirmed loss of managed
+		// network state warrants interrupting an otherwise healthy interface.
+		c, err := p.Current.config(name)
+		if err != nil {
+			return err
+		}
+		if err = m.verifyNetwork(name, j, c); !errors.Is(err, errMissingState) {
+			return err
+		}
+		m.store.event(name, "network-state", false)
 	}
 	if err = m.drop(name, j); err != nil {
 		return err
@@ -131,17 +149,18 @@ func (m *manager) expire(now time.Time) {
 	}
 }
 
-// The trusted DSM unit gates all automatic work. The package account can request a stop only.
+// The trusted DSM unit gates all automatic work.
 func (m *manager) tick(active bool, now time.Time) {
 	if !active {
-		if m.active || !m.booted {
+		needStop := m.active || !m.booted
+		m.active = false
+		if needStop {
 			if err := m.stopAll(); err != nil {
 				m.lastError = err.Error()
 				m.booted = false
 				return
 			}
 		}
-		m.active = false
 		m.booted = true
 		return
 	}
@@ -168,22 +187,40 @@ func (m *manager) tick(active bool, now time.Time) {
 			m.lastError = err.Error()
 			return
 		}
+		// An administrator may just have authorized the helper. Report actual
+		// readiness without loading an unused module on every subsequent boot.
+		if !m.ready && modulePresent("wireguard") && len(m.wanted) == 0 {
+			_ = m.checked()
+		}
 	}
 	m.expire(now)
+	started := time.Now()
 	for name, r := range m.wanted {
+		// Yield to the administrator and deadline checks between slow DNS lookups.
+		if time.Since(started) > 2*time.Second {
+			break
+		}
 		if now.Before(r.next) {
 			continue
 		}
 		if !m.ready || !modulePresent("wireguard") {
 			if err = m.checked(); err != nil {
-				m.later(name, err)
-				continue
+				for n, pending := range m.wanted {
+					if !now.Before(pending.next) {
+						m.later(n, err)
+					}
+				}
+				return
 			}
 		}
-		if err = m.recoverLink(name); err != nil {
+		audit := !now.Before(r.audit)
+		if err = m.recoverLink(name, audit); err != nil {
 			m.later(name, err)
 		} else if _, ok := m.wanted[name]; ok {
-			m.wanted[name] = retry{}
+			if audit {
+				r.audit = now.Add(30 * time.Second)
+			}
+			m.wanted[name] = retry{audit: r.audit}
 		}
 	}
 }

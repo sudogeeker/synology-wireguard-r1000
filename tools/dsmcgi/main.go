@@ -107,7 +107,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	reply, err := wg.Call(req, s)
 	if err != nil {
 		reply = wg.Reply{Code: "INITIALIZE", Version: version, OK: req.Action == "status"}
-		if _, e := os.Stat("/usr/local/libexec/synowg"); e == nil {
+		if wg.Installed() {
 			reply.Code = "HELPER_OFFLINE"
 		}
 		if !reply.OK {

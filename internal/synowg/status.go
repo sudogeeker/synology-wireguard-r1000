@@ -20,6 +20,7 @@ type PeerState struct {
 type reachability struct {
 	At     int64  `json:"at"`
 	Result string `json:"result"`
+	alias  string
 }
 
 func (r reachability) fresh() bool {
@@ -38,6 +39,7 @@ type Status struct {
 	Retry       int64        `json:"retry,omitempty"`
 	PublicKey   string       `json:"publicKey,omitempty"`
 	Config      *Config      `json:"config,omitempty"`
+	Live        *Config      `json:"live,omitempty"`
 	Server      string       `json:"server,omitempty"`
 	Peers       []PeerState  `json:"peers,omitempty"`
 	Service     reachability `json:"service"`
@@ -142,11 +144,19 @@ func (m *manager) inspect(name string, s *Status) error {
 		return nil
 	}
 	s.Up = l.up && j.Complete
+	if s.Up && p.Draft != nil && !j.Draft {
+		s.Live, err = p.Current.config(name)
+		if err != nil {
+			return err
+		}
+	}
 	s.Peers, err = m.peerStats(name)
 	if err != nil {
 		return err
 	}
-	s.Service = m.reach[name]
+	if r := m.reach[name]; r.alias == j.Alias {
+		s.Service = r
+	}
 	if s.Service.Result == "reachable" && !s.Service.fresh() {
 		s.Service.Result = "expired"
 	}
@@ -186,12 +196,23 @@ func (m *manager) testService(name string, p *profile) error {
 	if err != nil {
 		return err
 	}
+	probeErr := m.serviceProbe(name, c)
+	m.reach[name] = reachability{At: time.Now().Unix(), Result: "unreachable", alias: j.Alias}
+	if err := m.verifyHandshake(name, c); err != nil {
+		return err
+	}
+	if probeErr != nil {
+		return errors.New("recent handshake but the selected service is unreachable")
+	}
+	m.reach[name] = reachability{At: time.Now().Unix(), Result: "reachable", alias: j.Alias}
+	return nil
+}
+
+func (m *manager) verifyHandshake(name string, c *Config) error {
 	_, _, key, err := c.probeTarget()
 	if err != nil {
 		return err
 	}
-	probeErr := m.serviceProbe(name, c)
-	m.reach[name] = reachability{At: time.Now().Unix(), Result: "unreachable"}
 	peers, err := m.peerStats(name)
 	if err != nil {
 		return err
@@ -206,10 +227,6 @@ func (m *manager) testService(name string, p *profile) error {
 		case "stale":
 			return errors.New("latest handshake is stale")
 		}
-		if probeErr != nil {
-			return errors.New("recent handshake but the selected service is unreachable")
-		}
-		m.reach[name] = reachability{At: time.Now().Unix(), Result: "reachable"}
 		return nil
 	}
 	return errors.New("configured peer missing from kernel")
