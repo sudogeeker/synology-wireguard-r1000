@@ -33,6 +33,8 @@
 | `bin/synowg` | `6214d9b603c983fb7dd1a4b403fd1e1d61925c809a301a83d8d884c8111a081e` |
 | `wireguard.ko` | `c6e40e63a39b5c948620e21a93853158d2c0fe8071e8aa2ac6a4138e0d615b34` |
 
+以匿名 HTTPS 從固定提交取回 0004 的九項交付檔、清單及簽章。單檔安裝器為 3,402,837 bytes，SPK 為 2,508,800 bytes。已核對 Ed25519 簽章、全部 SHA-256 與本機建置檔，並確認單檔安裝器可重組完全相同的已簽署 .swu。[0004 固定提交](https://github.com/sudogeeker/synology-wireguard-r1000/tree/950f98863427af6d1c648a41d0423fa83575bda7)
+
 ## 使用者提供的 0002 實機結果
 
 套件版本已從 DSM 核對，原始碼參照 `61cd63b`，現場三支程式的摘要尚未比對。套件中心與記錄中心顯示更新和啟動成功。管理員從主選單與套件中心開啟 `/webman/3rdparty/SynoWG/index.cgi` 都看到 DSM 通用錯誤頁，兩次請求的 HTTP 狀態未知。另一次匿名請求得到 PNG 200 及管理頁 HTML 403。Web 目錄連結及 http 執行權限檢查通過。
