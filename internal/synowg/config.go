@@ -295,9 +295,15 @@ func (c *Config) Validate(name string) error {
 		families[ip.BitLen()] = true
 	}
 	keys := map[string]bool{}
+	secrets := map[string]bool{c.PrivateKey: true}
+	for _, p := range c.Peers {
+		if p.PresharedKey != "" {
+			secrets[p.PresharedKey] = true
+		}
+	}
 	var ranges []netip.Prefix
 	for _, peer := range c.Peers {
-		if !validKey(peer.PublicKey) || keys[peer.PublicKey] || len(peer.Allowed) == 0 {
+		if !validKey(peer.PublicKey) || keys[peer.PublicKey] || secrets[peer.PublicKey] || len(peer.Allowed) == 0 {
 			return errors.New("missing or duplicate peer key, or missing AllowedIPs")
 		}
 		keys[peer.PublicKey] = true
@@ -325,10 +331,8 @@ func (c *Config) Validate(name string) error {
 		host, _, _ := net.SplitHostPort(p.Endpoint)
 		ip, err := netip.ParseAddr(host)
 		if err == nil {
-			for _, r := range ranges {
-				if r.Contains(ip) {
-					return errors.New("endpoint would route through its own tunnel")
-				}
+			if err = c.checkEndpoint(ip); err != nil {
+				return err
 			}
 		}
 	}
@@ -354,6 +358,25 @@ func (c *Config) Validate(name string) error {
 		}
 		if !found {
 			return errors.New("gateway source must be within one peer's AllowedIPs")
+		}
+	}
+	return nil
+}
+
+func (c *Config) checkEndpoint(ip netip.Addr) error {
+	if !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" {
+		return errors.New("invalid endpoint address")
+	}
+	for _, addr := range c.Addresses {
+		if addr.Addr() == ip {
+			return errors.New("endpoint matches a local tunnel address")
+		}
+	}
+	for _, peer := range c.Peers {
+		for _, p := range peer.Allowed {
+			if p.Contains(ip) {
+				return errors.New("endpoint would route through its own tunnel")
+			}
 		}
 	}
 	return nil

@@ -297,6 +297,12 @@ func main() {
 		code, err = inst.Serve()
 	case len(args) == 2 && args[0] == "stage":
 		err = inst.Stage(args[1])
+	case len(args) > 0 && args[0] == "wg-quick":
+		var out string
+		out, err = wg.QuickGuard(args[1:], os.Stdin)
+		if err == nil && out != "" {
+			fmt.Print(out)
+		}
 	default:
 		err = client(args)
 	}

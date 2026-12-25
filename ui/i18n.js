@@ -43,6 +43,27 @@ const messages = {
   preflight: ["檢查核心","检查内核","Check kernel"],
   preflightOK: ["核心檢查通過","内核检查通过","Kernel checks passed"],
   diagnostic: ["診斷","诊断","Diagnostics"],
+  diagnosed: ["核心、設定與路由檢查通過","内核、配置和路由检查通过","Kernel, profile and route checks passed"],
+  routeHelp: [
+    "請比對 LAN、其他 VPN、容器網段及 DSM DNS。縮小 AllowedIPs，並確認公網 Endpoint 走原有閘道。",
+    "请检查 LAN、其他 VPN、容器网段和 DSM DNS。缩小 AllowedIPs，并确认公网 Endpoint 经原有网关访问。",
+    "Check LAN, VPN and container routes and DSM DNS. Narrow AllowedIPs and keep the public endpoint on the existing gateway."
+  ],
+  ownerHelp: [
+    "此介面由其他服務控制。請選擇未使用的名稱，或交由原服務管理員處理。",
+    "此接口由其他服务控制。请选择未使用的名称，或交由原服务管理员处理。",
+    "Choose an unused interface name or contact the administrator of the existing service."
+  ],
+  serviceHelp: [
+    "近期有握手。請檢查測試目標、監聽埠及對端防火牆，或改用允許的 TCP 服務。",
+    "近期有握手。请检查测试目标、监听端口和对端防火墙，或改用允许的 TCP 服务。",
+    "Handshake is recent. Check the target, listener and peer firewall, or test a permitted TCP service."
+  ],
+  peerHelp: [
+    "請核對 NAS 與伺服器的公鑰、PSK、Endpoint、DNS 和 UDP 連線。確認 AllowedIPs 包含測試主機後再測一次。",
+    "请核对 NAS 和服务器的公钥、PSK、Endpoint、DNS 和 UDP 连接。确认 AllowedIPs 包含测试主机后再次测试。",
+    "Check both public keys, PSK, endpoint, DNS and UDP connectivity. Include the test host in AllowedIPs and try again."
+  ],
   logs: ["事件日誌","事件日志","Event log"],
   logEmpty: ["目前沒有事件","暂无事件","No events yet"],
   manage: ["管理工具","管理工具","Helper"],
@@ -60,6 +81,7 @@ const messages = {
   ],
   stopped: ["請先在套件中心啟動 SynoWG。","请先在套件中心启动 SynoWG。","Start SynoWG in Package Center."],
   error: ["操作失敗","操作失败","Operation failed"],
+  changed: ["這份設定已被更新。請關閉視窗後重新編輯。","这份配置已更新。请关闭窗口后重新编辑。","This profile changed. Close this window and reopen the editor."],
   done: ["已完成","已完成","Done"],
   closed: ["關閉","关闭","Close"],
   cancel: ["取消","取消","Cancel"],

@@ -203,7 +203,7 @@ func (m *manager) tick(active bool, now time.Time) {
 		if now.Before(r.next) {
 			continue
 		}
-		if !m.ready || !modulePresent("wireguard") {
+		if !m.ready || !m.moduleMatches() {
 			if err = m.checked(); err != nil {
 				for n, pending := range m.wanted {
 					if !now.Before(pending.next) {

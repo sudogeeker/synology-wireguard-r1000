@@ -53,6 +53,7 @@ type snapshot struct {
 
 // A single authenticated record is the atomic unit of configuration, rollback and boot policy.
 type profile struct {
+	Revision  string
 	Current   Settings
 	Draft     *Settings
 	Previous  *Settings
@@ -231,6 +232,7 @@ func (s *store) save(name string, p *profile) error {
 	} else {
 		p.BootGrant = ""
 	}
+	p.Revision = nonce()
 	plain, err := json.Marshal(p)
 	if err != nil {
 		return err

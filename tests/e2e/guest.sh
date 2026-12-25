@@ -36,7 +36,7 @@ if [[ $boot == fresh ]];then
     SYNOPKG_PKG_STATUS=INSTALL package postinst
     systemctl enable --now pkgctl-SynoWG.service
 fi
-if [[ $boot != removed ]];then
+if [[ $boot != removed && $boot != pkgdisabled ]];then
     systemctl is-active --quiet pkgctl-SynoWG.service
     systemctl start lab-web.service
 fi
@@ -81,6 +81,21 @@ if [[ $boot == disabled ]];then
     systemctl is-active --quiet synowg-helper.service
     [[ ! -e /sys/class/net/wg0 && -s /usr/local/etc/synowg/wg0.sealed ]]
     echo 'SYNOWG TEST boot disabled, encrypted profile retained'
+    expect package-stop
+    /usr/local/bin/synowg --json status | grep -q '"enabled":true'
+    systemctl disable --now pkgctl-SynoWG.service
+    echo 'SYNOWG TEST package disabled with authorized boot profile'
+fi
+if [[ $boot == pkgdisabled ]];then
+    sleep 12
+    if systemctl is-active --quiet pkgctl-SynoWG.service;then exit 1;fi
+    systemctl is-active --quiet synowg-helper.service
+    [[ ! -e /sys/class/net/wg0 && -s /usr/local/etc/synowg/wg0.sealed ]]
+    echo 'SYNOWG TEST inactive package prevented recovery'
+    expect package-start
+    systemctl enable --now pkgctl-SynoWG.service
+    systemctl start lab-web.service
+    echo 'SYNOWG TEST package restarted'
     expect uninstall
     for _ in $(seq 1 40);do
         if ! systemctl is-active --quiet synowg-helper.service;then break;fi
@@ -103,7 +118,7 @@ fi
 expect shutdown
 ip route show default | grep -q 'via 192.0.2.2 dev eth0'
 test "$(cat /proc/sys/net/ipv4/ip_forward)" = 0
-if [[ $boot != removed && $boot != disabled ]];then
+if [[ $boot != removed && $boot != pkgdisabled ]];then
     systemctl stop pkgctl-SynoWG.service
     systemctl stop synowg-helper.service
     test ! -e /sys/class/net/wg0

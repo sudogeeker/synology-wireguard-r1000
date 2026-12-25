@@ -116,6 +116,16 @@ func TestIsolatedLinux(t *testing.T) {
 	}
 	cfg := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.77.0.2/32\nMTU = 1392\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = 10.77.0.1/32\nEndpoint = 198.18.0.2:51820\nPersistentKeepalive = 25\n", key, public, psk)
 	operation(Request{Action: "import", Name: "wg0", Config: cfg, Target: "10.77.0.1"})
+	before := now().Revision
+	if len(before) != 24 {
+		t.Fatal("missing profile revision")
+	}
+	failed(Request{Action: "import", Name: "wg0", Config: cfg, Revision: "absent"})
+	operation(Request{Action: "target", Name: "wg0", Target: "10.77.0.1", Revision: before})
+	stale := m.handle(Request{Action: "edit", Name: "wg0", Config: cfg, Revision: before})
+	if stale.OK || stale.Code != "PROFILE_CHANGED" || now().Draft {
+		t.Fatal("stale browser edit overwrote a newer version")
+	}
 	failed(Request{Action: "enable", Name: "wg0"})
 	failed(Request{Action: "up", Name: "wg0"})
 	failed(Request{Action: "import", Name: "wg0", Config: cfg + "PostUp = false\n"})
@@ -133,6 +143,9 @@ func TestIsolatedLinux(t *testing.T) {
 		t.Fatal("false handshake")
 	}
 	failed(Request{Action: "test", Name: "wg0"})
+	if now().Service.Result != "never" {
+		t.Fatal("missing handshake reported as a service outage")
+	}
 	failed(Request{Action: "confirm", Name: "wg0"})
 	m.expire(time.Now().Add(3 * time.Minute))
 	up(false)
@@ -227,7 +240,16 @@ func TestIsolatedLinux(t *testing.T) {
 	m.tick(true, time.Now().Add(80*time.Second))
 	do("test")
 	do("doctor")
-	t.Log("recovered missing managed route and transit guard")
+	command("wg", "set", "wg0", "peer", public, "allowed-ips", "10.77.0.4/32")
+	m.tick(true, time.Now().Add(120*time.Second))
+	do("test")
+	command("ip", "link", "set", "dev", "wg0", "mtu", "1300")
+	m.tick(true, time.Now().Add(160*time.Second))
+	do("test")
+	if !strings.Contains(command("ip", "link", "show", "wg0"), "mtu 1392") {
+		t.Fatal("MTU drift did not recover")
+	}
+	t.Log("recovered missing route, transit guard, peer AllowedIPs and MTU")
 	do("disable")
 	do("disable")
 	m.tick(false, time.Now())
@@ -257,12 +279,33 @@ func TestIsolatedLinux(t *testing.T) {
 	apply("restart")
 	do("test")
 	checkForward("0")
-	gateway := &Gateway{LAN: "eth0", Source: netip.MustParsePrefix("10.77.0.1/32"), Network: netip.MustParsePrefix("192.168.54.0/24"), NAT: true, Forward: true}
+	// A second address on the very same peer can reach the NAS, but must
+	// not inherit the first address's permission to traverse the gateway.
+	server("ip", "addr", "add", "10.77.0.9/32", "dev", "wgserver")
+	command("ip", "-n", "home", "route", "add", "10.77.0.9/32", "via", "192.168.54.1")
+	expanded := strings.Replace(do("export").Text, "10.77.0.1/32", "10.77.0.1/32, 10.77.0.9/32", 1)
+	operation(Request{Action: "edit", Name: "wg0", Config: expanded, Target: "10.77.0.1"})
+	gateway := &Gateway{LAN: "eth0", Source: netip.MustParsePrefix("10.77.0.1/32"), Network: netip.MustParsePrefix("192.168.54.0/24"), NAT: true}
+	operation(Request{Action: "gateway", Name: "wg0", Gateway: gateway})
+	failed(Request{Action: "up", Name: "wg0", Token: do("preview").Token})
+	checkForward("0")
+	if readValue(forwardPath("ipv4", "eth0")) != "0" {
+		t.Fatal("enabled forwarding without explicit consent")
+	}
+	do("test")
+	gateway.Forward = true
 	operation(Request{Action: "gateway", Name: "wg0", Gateway: gateway})
 	apply("up")
 	do("test")
 	do("confirm")
 	server("ping", "-c", "2", "-W", "3", "192.168.54.2")
+	server("ping", "-c", "1", "-W", "3", "-I", "10.77.0.9", "10.77.0.2")
+	command("iptables", "-P", "FORWARD", "ACCEPT")
+	if _, err := m.cmd("ip", "netns", "exec", "server", "ping", "-I", "10.77.0.9", "-c", "1", "-W", "1", "192.168.54.2"); err == nil {
+		t.Fatal("gateway forwarded an out-of-scope source")
+	}
+	command("iptables", "-P", "FORWARD", "DROP")
+	t.Log("gateway required consent, authorized source reached LAN and second source reached only NAS")
 	checkForward("0")
 	if readValue(forwardPath("ipv4", "eth0")) != "1" {
 		t.Fatal("missing LAN forwarding")
@@ -322,6 +365,20 @@ func TestIsolatedLinux(t *testing.T) {
 		t.Fatal("stale ownership left firewall state")
 	}
 	t.Log("same-name replacement protected by kernel interface index")
+	apply("up")
+	command("ip", "link", "set", "wg0", "down")
+	command("ip", "link", "set", "wg0", "name", "renamed0")
+	command("ip", "link", "add", "wg0", "type", "wireguard")
+	failed(Request{Action: "down", Name: "wg0"})
+	command("ip", "link", "show", "wg0")
+	if _, err := m.cmd("ip", "link", "show", "renamed0"); err == nil {
+		t.Fatal("renamed tunnel escaped cleanup")
+	}
+	command("ip", "link", "del", "wg0")
+	if command("iptables", "-S") != initialFW {
+		t.Fatal("renamed tunnel left a stale forwarding rule")
+	}
+	t.Log("renamed managed device removed without touching its same-name replacement")
 	status, _ := json.Marshal(do("status"))
 	for _, secret := range []string{key, psk} {
 		for _, text := range []string{string(status), do("export").Text, do("logs").Text, readValue(filepath.Join(s.dir, "wg0.sealed"))} {
@@ -340,11 +397,48 @@ func TestIsolatedLinux(t *testing.T) {
 	}
 	// Verify the packaged upstream wg-quick path as well as the managed netlink path.
 	quick := filepath.Join(dir, "quick0.conf")
-	if err = atomicFile(quick, []byte(cfg), 0600); err != nil {
+	script := filepath.Join(bin, "wg-quick")
+	reject := func(action string) {
+		t.Helper()
+		if _, err := m.cmd(script, action, quick); err == nil {
+			t.Fatalf("wg-quick accepted unsafe %s", action)
+		}
+	}
+	for _, raw := range []string{
+		strings.Replace(cfg, "[Interface]", "[Interface]\nPostUp = false", 1),
+		strings.Replace(cfg, "10.77.0.1/32", "0.0.0.0/0", 1),
+		strings.Replace(cfg, "10.77.0.1/32", "192.168.54.0/24", 1),
+	} {
+		if err = atomicFile(quick, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject("up")
+	}
+	if err = atomicFile(quick, []byte(cfg), 0644); err != nil {
 		t.Fatal(err)
 	}
-	command(filepath.Join(bin, "wg-quick"), "up", quick)
+	reject("up")
+	if err = os.Chmod(quick, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stripped := command(script, "strip", quick); strings.Contains(stripped, key) || strings.Contains(stripped, psk) ||
+		!strings.Contains(stripped, public) {
+		t.Fatal("wg-quick redaction failed")
+	}
+	command("ip", "link", "add", "quick0", "type", "wireguard")
+	reject("up")
+	reject("down")
+	command("ip", "link", "del", "quick0")
+	command(script, "up", quick)
+	command(script, "up", quick)
 	command("ping", "-c", "1", "-W", "3", "10.77.0.1")
-	command(filepath.Join(bin, "wg-quick"), "down", quick)
-	t.Log("kernel-only wg-quick, encrypted profiles, redaction and explicit removal verified")
+	if readValue(forwardPath("ipv4", "quick0")) != "0" {
+		t.Fatal("manual endpoint forwarding enabled")
+	}
+	command(script, "down", quick)
+	command(script, "down", quick)
+	if command("ip", "route", "show", "table", "main") != initial {
+		t.Fatal("manual tunnel left a route")
+	}
+	t.Log("kernel-only wg-quick, repeat up/down, ownership, input restrictions, encryption and redaction verified")
 }

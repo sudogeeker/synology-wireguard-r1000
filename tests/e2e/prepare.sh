@@ -96,6 +96,19 @@ mimetype.assign = ( ".html" => "text/html" )
 EOF
 install -m 0755 tests/e2e/init.sh "$rd/lab-init"
 install -m 0755 tests/e2e/guest.sh "$rd/lab-guest"
+mkdir -p "$rd/srv"
+head -c 65536 /dev/urandom > "$rd/srv/download.bin"
+sha256sum "$rd/srv/download.bin" | cut -d' ' -f1 > "$work/download.sha256"
+chmod 0644 "$rd/srv/download.bin" "$rd/lab-keys/nas.crt"
+# Only the isolated test client can post a fixed-size buffer for a digest check.
+cat > "$rd/srv/checksum.cgi" <<'EOF'
+#!/bin/sh
+set -eu
+[ -e /synowg-lab ] && [ "$REQUEST_METHOD" = POST ] && [ "$REMOTE_ADDR" = 10.77.0.3 ] && [ "$CONTENT_LENGTH" = 65536 ] || exit 1
+printf 'Content-Type: text/plain\r\n\r\n'
+sha256sum | cut -d' ' -f1
+EOF
+chmod 0755 "$rd/srv/checksum.cgi"
 # The test SSH connection is already UID 0. sudo uses its shipped root policy and normal PAM account checks.
 for step in auth account password session; do
     echo "$step required pam_unix.so" > "$rd/etc/pam.d/common-$step"

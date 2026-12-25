@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign compatible local helper updates and assemble a private draft release."""
+"""Sign compatible local helper updates and assemble a draft release."""
 import argparse
 import gzip
 from hashlib import sha256

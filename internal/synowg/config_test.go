@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,6 +94,36 @@ func TestRejectUntrustedProfiles(t *testing.T) {
 	for _, name := range []string{"", "lo", "all", "default", "wg/0", "--help", "..", "../wg0", "wg0\n", "aaaaaaaaaaaaaaaa"} {
 		if validName(name) {
 			t.Errorf("unsafe device name %q", name)
+		}
+	}
+}
+
+func TestEndpointAndDNSRouting(t *testing.T) {
+	c, err := Parse(sampleProfile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"10.42.0.2", "10.42.0.1", "fd42::1", "::1", "127.0.0.1"} {
+		if c.checkEndpoint(netip.MustParseAddr(ip)) == nil {
+			t.Fatalf("unsafe resolved endpoint %s accepted", ip)
+		}
+	}
+	if err := c.checkEndpoint(netip.MustParseAddr("192.0.2.3")); err != nil {
+		t.Fatal(err)
+	}
+	const resolvers = "# DSM\nnameserver 192.168.15.1\nnameserver fd77::53\n"
+	for _, route := range []string{"192.168.15.1/32", "192.168.0.0/16", "fd77::/64"} {
+		if protectResolvers(resolvers, []netip.Prefix{netip.MustParsePrefix(route)}) == nil {
+			t.Fatalf("route to DSM DNS accepted: %s", route)
+		}
+	}
+	if err := protectResolvers(resolvers, c.Peers[0].Allowed); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{c.PrivateKey, c.Peers[0].PresharedKey} {
+		c.Peers[0].PublicKey = input
+		if err := c.Validate("wg0"); err == nil {
+			t.Fatal("secret accepted as a public key")
 		}
 	}
 }

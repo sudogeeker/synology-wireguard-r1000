@@ -84,12 +84,13 @@ async function exercise() {
             await context.clearCookies();
             await page.getByText(/Sign in again with a DSM administrator/).waitFor();
             console.log("SYNOWG TEST HTTPS GUI created, tested, confirmed, enabled and logged out");
-        } else if (stage === "disable") {
+        } else if (stage === "enable" || stage === "disable") {
             await boot.waitFor();
-            assert.ok(await boot.isChecked());
-            await boot.uncheck();
-            await page.waitForFunction(() => !state.interfaces[0].enabled);
-            console.log("SYNOWG TEST HTTPS GUI disabled boot");
+            const enabled = stage === "enable";
+            assert.equal(await boot.isChecked(), !enabled);
+            await boot.setChecked(enabled);
+            await page.waitForFunction(value => state.interfaces[0].enabled === value,enabled);
+            console.log("SYNOWG TEST HTTPS GUI " + stage + "d boot");
         } else {
             assert.equal(stage, "revoke");
             await button("Helper").click();

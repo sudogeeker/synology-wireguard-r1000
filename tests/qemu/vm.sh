@@ -43,6 +43,9 @@ ln -s /usr/bin/bash "$rd/bin/bash"
 ln -s xtables-legacy-multi "$rd/usr/sbin/iptables"
 ln -s xtables-legacy-multi "$rd/usr/sbin/ip6tables"
 cp build/out/{wg,wg-quick} "$rd/usr/bin/"
+if [[ $phase == native ]];then
+    cp build/out/synowg "$sdk/usr/bin/flock" "$rd/usr/bin/"
+fi
 modules=(ipv6 udp_tunnel ip6_udp_tunnel veth x_tables ip_tables iptable_filter ip6_tables ip6table_filter
     nf_conntrack nf_defrag_ipv4 nf_conntrack_ipv4 xt_conntrack nf_nat nf_nat_ipv4 iptable_nat
     nf_nat_masquerade_ipv4 ipt_MASQUERADE)
@@ -54,6 +57,19 @@ for mod in "${modules[@]}";do
     x86_64-linux-gnu-strip --strip-debug -o "$rd/lib/modules/$mod.ko" "$path"
 done
 cp build/out/wireguard.ko "$rd/lib/modules/"
+if [[ $phase == native || $phase == install || $phase == gui ]]; then
+    # Corrupt only the throwaway guest's negative control. Leave the shipped module intact.
+    python3 - "$rd/lib/modules" <<'PY'
+from pathlib import Path
+import sys
+
+modules = Path(sys.argv[1])
+ko = (modules / "wireguard.ko").read_bytes()
+needle = b"vermagic=4.4.302+"
+assert ko.count(needle) == 1
+(modules / "mismatched.ko").write_bytes(ko.replace(needle, b"vermagic=4.4.301+"))
+PY
+fi
 install -m 0755 tests/qemu/init "$rd/init"
 install -m 0755 tests/qemu/peer.sh "$rd/peer.sh"
 head -c 64 /dev/urandom > "$rd/seed"

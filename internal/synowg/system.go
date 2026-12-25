@@ -124,6 +124,15 @@ func modulePresent(name string) bool {
 	return err == nil && info.IsDir()
 }
 
+// A version string alone cannot distinguish a stock build from the patched module.
+// The boot-local owner is checked separately before any unload.
+func (m *manager) moduleMatches() bool {
+	return m.sourceVersion != "" &&
+		readValue("/sys/module/wireguard/version") == moduleVersion &&
+		readValue("/sys/module/wireguard/srcversion") == m.sourceVersion &&
+		exists("/sys/module/wireguard/parameters/synowg_owner")
+}
+
 func (m *manager) dependency(name string) error {
 	if modulePresent(name) {
 		return nil
@@ -151,12 +160,13 @@ func (m *manager) loadModule() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if meta["vermagic"] != vermagic || meta["version"] != moduleVersion {
-		return false, errors.New("module vermagic or version mismatch")
+	if meta["vermagic"] != vermagic || meta["version"] != moduleVersion || meta["srcversion"] == "" {
+		return false, errors.New("module vermagic, version or srcversion mismatch")
 	}
+	m.sourceVersion = meta["srcversion"]
 	if modulePresent("wireguard") {
-		if readValue("/sys/module/wireguard/version") != moduleVersion {
-			return false, errors.New("another WireGuard module version is already loaded")
+		if !m.moduleMatches() {
+			return false, errors.New("another WireGuard build is already loaded, check version and srcversion")
 		}
 		return false, nil
 	}
@@ -174,8 +184,7 @@ func (m *manager) loadModule() (bool, error) {
 		_ = m.unloadOwned()
 		return false, fmt.Errorf("wireguard.ko rejected by kernel: %w, check DSM kernel log and ABI", err)
 	}
-	if !modulePresent("wireguard") || readValue("/sys/module/wireguard/version") != moduleVersion ||
-		readValue("/sys/module/wireguard/parameters/synowg_owner") != owner {
+	if !m.moduleMatches() || readValue("/sys/module/wireguard/parameters/synowg_owner") != owner {
 		return false, errors.Join(errors.New("wireguard.ko identity mismatch after insmod"), m.unloadOwned())
 	}
 	return true, nil
@@ -269,7 +278,7 @@ func (m *manager) verifyLink(name string, j *journal) (link, error) {
 }
 
 // ip link add is exclusive. Configure a random temporary device before claiming a user-visible name.
-func (m *manager) create(name string, j *journal) (err error) {
+func (m *manager) create(name string, j *journal, c *Config) (err error) {
 	tmp := "swg" + nonce()[:11]
 	if _, err = m.cmd("ip", "link", "add", "dev", tmp, "type", "wireguard"); err != nil {
 		return fmt.Errorf("native WireGuard link creation failed: %w", err)
@@ -278,7 +287,7 @@ func (m *manager) create(name string, j *journal) (err error) {
 	if err != nil {
 		return errors.New("temporary interface disappeared")
 	}
-	j.Index, j.Temp = device.Index, tmp
+	j.Index = device.Index
 	recorded := false
 	defer func() {
 		if err == nil {
@@ -307,17 +316,21 @@ func (m *manager) create(name string, j *journal) (err error) {
 		return err
 	}
 	recorded = true
-	_, err = m.cmd("ip", "link", "set", "dev", tmp, "name", name)
-	if err == nil {
-		j.Temp = ""
+	// Write secrets only to the verified, randomly named device. A competing
+	// creator of the public name will merely make the final rename fail.
+	if c != nil {
+		if err = m.configureDevice(tmp, c); err != nil {
+			return err
+		}
 	}
+	_, err = m.cmd("ip", "link", "set", "dev", tmp, "name", name)
 	return err
 }
 
 func (m *manager) probeInterface() error {
 	name := "swp" + nonce()[:11]
 	j := &journal{Alias: "synowg-" + nonce()}
-	if err := m.create(name, j); err != nil {
+	if err := m.create(name, j, nil); err != nil {
 		return errors.Join(err, m.drop(name, j))
 	}
 	l, err := m.verifyLink(name, j)

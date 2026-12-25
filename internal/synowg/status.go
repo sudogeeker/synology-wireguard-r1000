@@ -2,12 +2,18 @@ package synowg
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const handshakeWindow = 180
+
+var (
+	errNoHandshake    = errors.New("peer has never completed a handshake")
+	errStaleHandshake = errors.New("latest handshake is stale")
+)
 
 type PeerState struct {
 	PublicKey string `json:"publicKey"`
@@ -30,6 +36,7 @@ func (r reachability) fresh() bool {
 
 type Status struct {
 	Name        string       `json:"name"`
+	Revision    string       `json:"revision,omitempty"`
 	Type        string       `json:"type"`
 	Up          bool         `json:"up"`
 	Enabled     bool         `json:"enabled"`
@@ -108,6 +115,7 @@ func (m *manager) inspect(name string, s *Status) error {
 	if err != nil {
 		return err
 	}
+	s.Revision = p.Revision
 	c, err := p.candidate().config(name)
 	if err != nil {
 		return err
@@ -154,7 +162,7 @@ func (m *manager) inspect(name string, s *Status) error {
 	if err != nil {
 		return err
 	}
-	if r := m.reach[name]; r.alias == j.Alias {
+	if r := m.reach[name]; s.Up && r.alias == j.Alias {
 		s.Service = r
 	}
 	if s.Service.Result == "reachable" && !s.Service.fresh() {
@@ -163,20 +171,65 @@ func (m *manager) inspect(name string, s *Status) error {
 	return nil
 }
 
-func (m *manager) status() (Reply, error) {
+func (m *manager) status(history bool) (Reply, error) {
 	list, err := names(m.store.dir, ".sealed")
 	if err != nil {
 		return Reply{}, err
 	}
 	var rep Reply
 	for _, name := range list {
-		s := Status{Name: name, Error: m.failures[name]}
+		s := Status{Name: name}
+		if history {
+			s.Error = m.failures[name]
+		}
 		if err = m.inspect(name, &s); err != nil {
 			s.Error = err.Error()
 		}
 		rep.Interfaces = append(rep.Interfaces, s)
 	}
 	return rep, nil
+}
+
+// Doctor reports the current checks independently of historical failures. Reading
+// candidate routes here must not renew or replace a user's confirmation ticket.
+func (m *manager) doctor() (Reply, error) {
+	preflight := m.checked()
+	result, err := m.status(false)
+	failures := []error{preflight, err}
+	var report strings.Builder
+	fmt.Fprintf(&report, "wireguard.ko %s\nvermagic %s\nsrcversion %s\nnet.ipv4.ip_forward = %s",
+		moduleVersion, vermagic, m.sourceVersion, readValue("/proc/sys/net/ipv4/ip_forward"))
+	for _, s := range result.Interfaces {
+		if s.Error != "" {
+			failures = append(failures, fmt.Errorf("%s: %s", s.Name, s.Error))
+			continue
+		}
+		j, err := m.readJournal(s.Name)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		owned := ""
+		if j != nil {
+			owned = s.Name
+		}
+		routes, err := m.routes(s.Config, owned)
+		fmt.Fprintf(&report, "\n\n%s\n%s", s.Name, strings.Join(routes, "\n"))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", s.Name, err))
+		}
+		if s.Up && j != nil {
+			live := s.Config
+			if s.Live != nil {
+				live = s.Live
+			}
+			if err = m.verifyNetwork(s.Name, j, live); err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", s.Name, err))
+			}
+		}
+	}
+	result.Text = report.String()
+	return result, errors.Join(failures...)
 }
 
 func (m *manager) testService(name string, p *profile) error {
@@ -197,14 +250,22 @@ func (m *manager) testService(name string, p *profile) error {
 		return err
 	}
 	probeErr := m.serviceProbe(name, c)
-	m.reach[name] = reachability{At: time.Now().Unix(), Result: "unreachable", alias: j.Alias}
+	observation := reachability{At: time.Now().Unix(), Result: "unknown", alias: j.Alias}
+	defer func() { m.reach[name] = observation }()
 	if err := m.verifyHandshake(name, c); err != nil {
+		switch err {
+		case errNoHandshake:
+			observation.Result = "never"
+		case errStaleHandshake:
+			observation.Result = "stale"
+		}
 		return err
 	}
 	if probeErr != nil {
+		observation.Result = "unreachable"
 		return errors.New("recent handshake but the selected service is unreachable")
 	}
-	m.reach[name] = reachability{At: time.Now().Unix(), Result: "reachable", alias: j.Alias}
+	observation.Result = "reachable"
 	return nil
 }
 
@@ -223,9 +284,9 @@ func (m *manager) verifyHandshake(name string, c *Config) error {
 		}
 		switch peer.State {
 		case "never":
-			return errors.New("peer has never completed a handshake")
+			return errNoHandshake
 		case "stale":
-			return errors.New("latest handshake is stale")
+			return errStaleHandshake
 		}
 		return nil
 	}

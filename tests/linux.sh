@@ -6,6 +6,7 @@ base=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go test -c -o "$tmp/manager.test" ./internal/synowg
+go build -o "$tmp/synowg" ./tools/synowg
 if [[ $(uname -m) == x86_64 ]];then
     ln -s "$base/build/out/wg" "$tmp/wg"
 else
@@ -56,7 +57,9 @@ iptables -P FORWARD DROP
 iptables -A FORWARD -i client -o eth0 -j DROP
 echo 0 > /proc/sys/net/ipv4/ip_forward
 echo "Linux namespace test $(uname -r -m)"
-export SYNOWG_TEST_BIN=$tmp
+install -d -m 0700 /run/test-tools
+install -m 0755 "$tmp/wg" "$tmp/wg-quick" "$tmp/synowg" /run/test-tools/
+export SYNOWG_TEST_BIN=/run/test-tools
 "$tmp/manager.test" -test.v -test.run '^TestIsolatedLinux$' -test.timeout=240s
 test "$(ip route show default | xargs)" = 'default via 198.18.0.2 dev client'
 iptables -C FORWARD -i client -o eth0 -j DROP

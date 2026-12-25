@@ -27,6 +27,9 @@ func (r Request) valid() bool {
 		len(r.Peer) > 44 || len(r.Token) > 24 || len(r.ID) > 40 || len(r.Confirm) > 6 || len(r.Update) > maxBundle {
 		return false
 	}
+	if r.Revision != "" && (r.Name == "" || len(r.Revision) != 24 && !(r.Revision == "absent" && r.Action == "import")) {
+		return false
+	}
 	switch r.Action {
 	case "new", "import", "edit":
 		r.Config, r.Target, r.Gateway = "", "", nil
@@ -137,7 +140,6 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		return Reply{Error: "invalid local request"}, 0
 	}
 	uid := cred.Uid
-	user := ""
 	if uid != 0 {
 		pkg, pkgOK := account("SynoWG")
 		if pkgOK && uid == pkg && (req.Action == "package-stop" || req.Action == "package-start") && in.Session == nil {
@@ -160,11 +162,6 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		if !(pkgOK && uid == pkg || webOK && uid == web) || !in.Session.SameOrigin() {
 			return denied, 0
 		}
-		var err error
-		user, err = authenticate(in.Session, &syscall.Credential{Uid: uid, Gid: cred.Gid}, s.m.bin)
-		if err != nil {
-			return denied, 0
-		}
 	} else if in.Session != nil {
 		return denied, 0
 	}
@@ -174,6 +171,11 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		return Reply{Error: "helper restarting"}, 0
 	}
 	if uid != 0 {
+		// Validate the live DSM session after any wait for a prior transaction.
+		user, err := authenticate(in.Session, &syscall.Credential{Uid: uid, Gid: cred.Gid}, s.m.bin)
+		if err != nil {
+			return denied, 0
+		}
 		switch req.Action {
 		case "backup", "restore", "upgrade", "helper-rollback", "revoke", "remove":
 			if !stepUp(s.approvals, user, in.Session, req, time.Now()) {

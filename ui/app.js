@@ -39,6 +39,7 @@ const button = (label, onclick, className = "", disabled = false) =>
   el("button", {type: "button", onclick, className, disabled}, label);
 const tag = (label, cls = "") => el("span", {className: "pill " + cls}, label);
 const stamp = unix => new Date(unix * 1000).toLocaleString(language.value);
+const nasTime = () => state.now || Math.floor(Date.now()/1000);
 const check = (label, input) => el("label", {className: "check"}, input, label);
 
 function show(message) {
@@ -96,7 +97,10 @@ async function request(action, values = {}) {
   }
   if (!res.ok) throw new Error(t("error"));
   const reply = await res.json();
-  if (!reply.ok) throw new Error(reply.code === "LOGIN_AGAIN" ? t("again") : reply.error || t("error"));
+  if (reply.code === "LOGIN_AGAIN") throw new Error(t("again"));
+  if (reply.code === "PROFILE_CHANGED") throw new Error(t("changed"));
+  if (action === "doctor" && reply.installed) return reply;
+  if (!reply.ok) throw new Error(reply.error || t("error"));
   return reply;
 }
 
@@ -138,6 +142,10 @@ async function run(action, values = {}, success) {
   busy = true;
   document.body.setAttribute("aria-busy","true");
   try {
+    if (values.name && action !== "upgrade" && !values.revision) {
+      const current = state?.interfaces?.find(item => item.name === values.name);
+      if (current?.revision) values = {...values, revision:current.revision};
+    }
     const result = await request(action, values);
     if (success) success(result);
     else {
@@ -233,7 +241,7 @@ function editProfile(item) {
       if (value("psk")) lines.push("PresharedKey = " + value("psk"));
       group.querySelector('[name="psk"]').value = "";
     }
-    const requestData = {name,config:lines.join("\n"),target:data.get("target").trim()};
+    const requestData = {name,revision:item?.revision,config:lines.join("\n"),target:data.get("target").trim()};
     if (gatewayOn.checked) requestData.gateway = {
       lan:data.get("lan"),source:data.get("source"),network:data.get("network"),
       forward:data.has("forward"),nat:data.has("nat")
@@ -261,6 +269,7 @@ function editProfile(item) {
 }
 
 function importProfile() {
+  const revisions = new Map((state.interfaces || []).map(s => [s.name,s.revision]));
   const submit = async f => {
     const data = new FormData(f);
     const file = data.get("file");
@@ -268,7 +277,8 @@ function importProfile() {
     const name = data.get("name").trim();
     const target = data.get("target").trim();
     const config = await file.text();
-    await run("import",{name,config,target},() => {selected=name; dialog.close();show(t("done"));});
+    const revision = revisions.has(name) ? revisions.get(name) : "absent";
+    await run("import",{name,config,target,revision},() => {selected=name; dialog.close();show(t("done"));});
   };
   modal(t("import"), form(t("save"),submit,
     text(t("importHelp")),field(t("file"),{type:"file",name:"file",accept:".conf",required:true}),
@@ -301,11 +311,31 @@ function settings() {
   );
 }
 
+function issue(message) {
+  const tips = [
+    [/route conflict|overlap|route through|DNS server/i,"routeHelp"],
+    [/another owner|name is in use|ownership/i,"ownerHelp"],
+    [/service is unreachable/i,"serviceHelp"],
+    [/handshake|endpoint|test address/i,"peerHelp"],
+    [/kernel|module|r1000|DSM release/i,"repair"]
+  ];
+  const hint = tips.find(([pattern]) => pattern.test(message));
+  return box("notice error", message, hint ? text(t(hint[1])) : null);
+}
+
+function diagnostics(reply) {
+  modal(t("diagnostic"),
+    reply.ok ? tag(t("diagnosed"),"ok") : issue(reply.error),
+    text(reply.system || "DSM 7.4 · r1000"),
+    reply.text ? el("pre",{},reply.text) : null
+  );
+}
+
 function routes(s,action) {
   run("preview",{name:s.name},reply => {
     modal(t("preview") + " · " + s.name, text(t("previewHelp")), el("pre",{},reply.routes.join("\n")),
       actions(button(action === "restart" ? t("restart") : t("connect"),
-        () => run(action,{name:s.name,token:reply.token}),"primary"),button(t("cancel"),()=>dialog.close())));
+        () => run(action,{name:s.name,revision:s.revision,token:reply.token}),"primary"),button(t("cancel"),()=>dialog.close())));
   });
 }
 
@@ -324,7 +354,7 @@ function bytes(n) {
 }
 function handshake(peer) {
   if (!peer || !peer.handshake) return t("never");
-  const age = state.now-peer.handshake;
+  const age = nasTime()-peer.handshake;
   return peer.state==="recent" && age>=0 ? age+" "+t("seconds") : t("stale");
 }
 function metrics(s) {
@@ -382,9 +412,13 @@ function profilePanel(s) {
     box("metricline",check(t("boot"),boot),muted(s.verified&&!s.draft?t("verifyBoot"):t("bootHelp")))
   );
   const cards = box("stack");
-  if (s.error) cards.append(box("notice error",s.error,s.retry?text(t("retry")+" "+stamp(s.retry)):null));
+  if (s.error) {
+    const alert = issue(s.error);
+    if (s.retry) alert.append(text(t("retry")+" "+stamp(s.retry)));
+    cards.append(alert);
+  }
   if (pending) {
-    const left = Math.max(0,s.pending-state.now);
+    const left = Math.max(0,s.pending-nasTime());
     cards.append(box("notice",t("pending")+" "+left,
       actions(button(t("confirm"),()=>run("confirm",{name}),"primary",service!=="reachable"),
         button(t("cancel"),()=>run("cancel",{name})))));
@@ -398,7 +432,7 @@ function profilePanel(s) {
       actions(button(t("backup"),()=>run("backup",{name})),button(t("export"),()=>download(name)),
         button(t("rollback"),()=>run("rollback",{name}),"",!s.canRollback||pending)),
       ...(s.backups||[]).slice().reverse().map(id=>row(el("code",{},id),button(t("restore"),()=>run("restore",{name,id}),"",pending))),
-      actions(button(t("remove"),()=>confirmOperation(t("remove"),t("removeHelp"),"PURGE","remove",{name}),"danger",s.enabled||pending)))
+      actions(button(t("remove"),()=>confirmOperation(t("remove"),t("removeHelp"),"PURGE","remove",{name,revision:s.revision}),"danger",s.enabled||pending)))
   );
   return cards;
 }
@@ -410,8 +444,7 @@ function render() {
     return;
   }
   if (!state.installed) return setup();
-  menu.append(button(t("diagnostic"),()=>run("doctor",{},reply=>modal(t("diagnostic"),
-    text(reply.system),el("pre",{},reply.text))),"plain"),
+  menu.append(button(t("diagnostic"),()=>run("doctor",{},diagnostics),"plain"),
     button(t("logs"),()=>run("logs",{},r=>modal(t("logs"),el("pre",{},r.text||t("logEmpty")))),"plain"),
     button(t("manage"),settings,"plain"));
   const items = state.interfaces || [];
@@ -423,7 +456,7 @@ function render() {
     muted((state.system || "DSM 7.4 · r1000")+" · SynoWG "+state.version)));
   if (!state.active) main.append(box("notice",t("stopped")));
   if (state.failedRelease) main.append(box("notice error",t("upgradeFailed") + " " + state.failedRelease));
-  if (state.lastError) main.append(box("notice error",state.lastError,text(t("repair"))));
+  if (state.lastError) main.append(issue(state.lastError));
   const add = button(t("add"),()=>editProfile(null),"primary",!state.active);
   const importer = button(t("import"),importProfile,"importer",!state.active);
   if (!current) {

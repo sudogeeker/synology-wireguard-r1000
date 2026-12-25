@@ -100,6 +100,23 @@ if [[ $phase == install ]];then
     grep -q 'dependency udp_tunnel' /run/error
     assert_absent
     mv /run/udp_tunnel.ko /lib/modules/udp_tunnel.ko
+    # Substitute the negative control at the guest kernel boundary, after helper validation.
+    loader=$(command -v insmod)
+    mv "$loader" /run/insmod
+    cat > "$loader" <<'LOADER'
+#!/bin/sh
+case "$1" in
+    */wireguard.ko) exec /usr/bin/busybox insmod /lib/modules/mismatched.ko ;;
+    *) exec /usr/bin/busybox insmod "$@" ;;
+esac
+LOADER
+    chmod 0755 "$loader"
+    if /root/authorize authorize > /run/error 2>&1;then exit 1;fi
+    grep -q 'wireguard.ko rejected by kernel' /run/error
+    assert_absent
+    test ! -e /sys/module/wireguard
+    mv -f /run/insmod "$loader"
+    echo 'SYNOWG TEST kernel rejection returned nonzero and rolled back authorization'
     : > /run/error
     # The lab is already UID 0. Exercise the exact release command with a local sudo fixture.
     sudo() { [[ $1 == /bin/sh && $2 == -eu && $# == 2 ]] && "$@"; }
@@ -232,6 +249,7 @@ peer ip route add 10.77.0.2/32 dev wgserver
 if [[ $phase == install ]] && $browser;then
     browser_page configure "$(cat /volume/server.pub)"
     echo 'SYNOWG TEST Chromium used packaged CGI for configuration, handshake, confirmation, startup and backup'
+    echo 'SYNOWG TEST GUI encrypted restore, hook rejection, .conf import, PSK redaction, multiple tunnels and peer changes'
 elif [[ $phase == install ]];then
     action preview
     ticket=$(extract token)

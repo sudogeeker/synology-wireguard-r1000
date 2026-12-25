@@ -79,13 +79,27 @@ stage() {
         return 1
     }
 }
-service() {
+https() {
     client curl -fsS --max-time 4 --noproxy '*' --cacert "$work/nas.crt" \
-        https://10.77.0.2:5001/index.html | grep -q 'SynoWG lab service'
+        "$@"
+}
+service() {
+    https https://10.77.0.2:5001/index.html | grep -q 'SynoWG lab service'
+}
+idle() {
+    if service 2>/dev/null;then exit 1;fi
+    "$wg" show hub latest-handshakes | awk -v peer="$public" '$1==peer && $2==0 {ok=1} END{exit !ok}'
+    echo 'SYNOWG TEST no new handshake or tunnel service'
 }
 verify() {
     wait_for service
     client ping -c 2 -W 4 10.77.0.2
+    head -c 65536 /dev/urandom > /run/upload.bin
+    expected=$(sha256sum /run/upload.bin | cut -d' ' -f1)
+    [[ $(https --data-binary @/run/upload.bin https://10.77.0.2:5001/checksum.cgi) == "$expected" ]]
+    [[ $(https https://10.77.0.2:5001/download.bin | sha256sum | cut -d' ' -f1) == "$(cat "$work/download.sha256")" ]]
+    echo 'SYNOWG TEST two 65536-byte HTTPS payloads verified by SHA-256'
+    client "$wg" show phone latest-handshakes | awk '$2>0 {ok=1} END{exit !ok}'
     "$wg" show hub latest-handshakes | awk -v peer="$public" '$1==peer && $2>0 {ok=1} END{exit !ok}'
     "$wg" show hub transfer | awk -v peer="$public" \
         '$1==peer && $2>0 && $3>0 {print "SYNOWG TEST stock Linux hub RX", $2, "TX", $3;ok=1} END{exit !ok}'
@@ -120,10 +134,10 @@ authorize() {
     wait "$browser"
     browser=
 }
-for boot in fresh first second disabled removed; do
+for boot in fresh first second disabled pkgdisabled removed; do
     log=$vm/e2e-$boot.log
     echo "SYNOWG TEST starting guest $boot"
-    if [[ $boot == first || $boot == second || $boot == disabled ]];then
+    if [[ $boot != fresh ]];then
         # New kernel peer state makes a prior handshake insufficient evidence.
         "$wg" set hub peer "$public" remove
         "$wg" set hub peer "$public" allowed-ips 10.77.0.2/32
@@ -159,13 +173,25 @@ for boot in fresh first second disabled removed; do
             ;;
         disabled)
             stage 'boot disabled, encrypted profile retained'
-            if service 2>/dev/null;then exit 1;fi
+            idle
+            node tests/browser/online.cjs enable "$work"
+            echo package-stop >&8
+            stage 'package disabled with authorized boot profile'
+            ;;
+        pkgdisabled)
+            stage 'inactive package prevented recovery'
+            idle
+            echo package-start >&8
+            stage 'package restarted'
+            verify
+            node tests/browser/online.cjs disable "$work"
             node tests/browser/online.cjs revoke "$work"
             echo uninstall >&8
             stage 'uninstalled'
             ;;
         removed)
             stage 'no privileged service after reboot'
+            idle
             ;;
     esac
     echo shutdown >&8

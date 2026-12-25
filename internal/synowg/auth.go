@@ -164,7 +164,7 @@ func stepUp(pending map[string]approval, user string, s *Session, req Request, n
 	}
 	login := sha256.Sum256([]byte(id))
 	payload := sha256.Sum256(req.Update)
-	op := sha256.Sum256([]byte(strings.Join([]string{req.Action, req.Name, req.ID, req.Confirm, hex.EncodeToString(payload[:])}, "\000")))
+	op := sha256.Sum256([]byte(strings.Join([]string{req.Action, req.Name, req.Revision, req.ID, req.Confirm, hex.EncodeToString(payload[:])}, "\000")))
 	last, ok := pending[user]
 	if ok && last.operation == op && now.Before(last.until) {
 		if last.login == login {

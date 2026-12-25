@@ -40,9 +40,9 @@ for account in SynoWG http;do
     must_fail su -s /bin/sh "$account" -c "$pkg/target/bin/synowg status"
 done
 export SYNOPKG_PKG_STATUS=UPGRADE SYNOPKG_OLD_PKGVER=0.9.0-0000 SYNOPKG_PKGVER=1.0.0-0001
-package preupgrade
 rm -f /run/pkg.active
 package start-stop-status stop
+package preupgrade
 package preuninst
 package postuninst
 package preinst

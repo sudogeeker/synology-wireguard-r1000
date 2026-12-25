@@ -11,16 +11,17 @@ import (
 )
 
 type Request struct {
-	Action  string   `json:"action"`
-	Name    string   `json:"name,omitempty"`
-	Config  string   `json:"config,omitempty"`
-	Target  string   `json:"target,omitempty"`
-	Gateway *Gateway `json:"gateway,omitempty"`
-	Peer    string   `json:"peer,omitempty"`
-	ID      string   `json:"id,omitempty"`
-	Token   string   `json:"token,omitempty"`
-	Confirm string   `json:"confirm,omitempty"`
-	Update  []byte   `json:"update,omitempty"`
+	Action   string   `json:"action"`
+	Name     string   `json:"name,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	Config   string   `json:"config,omitempty"`
+	Target   string   `json:"target,omitempty"`
+	Gateway  *Gateway `json:"gateway,omitempty"`
+	Peer     string   `json:"peer,omitempty"`
+	ID       string   `json:"id,omitempty"`
+	Token    string   `json:"token,omitempty"`
+	Confirm  string   `json:"confirm,omitempty"`
+	Update   []byte   `json:"update,omitempty"`
 }
 
 type Reply struct {
@@ -59,6 +60,7 @@ type manager struct {
 	run               command
 	bin               string
 	expectedModule    []byte
+	sourceVersion     string
 	platform          func() (string, error)
 	module            func() (bool, error)
 	firewall          func(ipv6 bool, gateway *Gateway) error
@@ -264,7 +266,7 @@ func (m *manager) edit(req Request, p *profile) error {
 	return m.staged(name, p, c)
 }
 
-func (m *manager) preview(name string, p *profile, issueTicket bool) (Reply, error) {
+func (m *manager) preview(name string, p *profile) (Reply, error) {
 	c, err := p.candidate().config(name)
 	if err != nil {
 		return Reply{}, err
@@ -282,7 +284,7 @@ func (m *manager) preview(name string, p *profile, issueTicket bool) (Reply, err
 	}
 	list, err := m.routes(c, owned)
 	rep := Reply{Routes: list}
-	if err == nil && issueTicket {
+	if err == nil {
 		rep.Token = nonce()
 		m.previews[name] = preview{token: rep.Token, until: time.Now().Add(2 * time.Minute)}
 	}
@@ -431,6 +433,9 @@ func (m *manager) confirm(name string, p *profile) error {
 	if err = m.verifyHandshake(name, c); err != nil {
 		return err
 	}
+	if j.TrialUntil <= time.Now().Unix() {
+		return errors.Join(errors.New("confirmation expired"), m.cancel(name, j))
+	}
 	if j.Draft {
 		if p.Draft == nil {
 			return errors.New("pending configuration missing")
@@ -456,12 +461,14 @@ func (m *manager) confirm(name string, p *profile) error {
 	return nil
 }
 
+var errChanged = errors.New("profile changed since it was opened, reload before saving")
+
 func (m *manager) routeRequest(req Request) (Reply, error) {
 	name := req.Name
 	if !validName(name) {
 		return Reply{}, errors.New("invalid interface name")
 	}
-	if req.Action == "down" {
+	if req.Action == "down" && req.Revision == "" {
 		return Reply{}, m.stop(name)
 	}
 	p, err := m.store.load(name)
@@ -476,11 +483,18 @@ func (m *manager) routeRequest(req Request) (Reply, error) {
 			return Reply{}, errors.New("profile not found")
 		}
 	}
+	// Editors keep the revision from when they were opened. An import which
+	// targeted an unused name must not overwrite a concurrently created tunnel.
+	if req.Revision != "" && (p == nil && req.Revision != "absent" || p != nil && p.Revision != req.Revision) {
+		return Reply{}, errChanged
+	}
 	switch req.Action {
+	case "down":
+		return Reply{}, m.stop(name)
 	case "new", "import", "edit", "peer-set", "peer-remove", "peer-clear-psk", "gateway", "endpoint", "target", "rollback", "restore":
 		return Reply{}, m.edit(req, p)
 	case "preview":
-		return m.preview(name, p, true)
+		return m.preview(name, p)
 	case "up", "restart":
 		return Reply{}, m.up(req, p)
 	case "test":
@@ -561,7 +575,7 @@ func (m *manager) handle(req Request) (result Reply) {
 	var err error
 	switch req.Action {
 	case "status":
-		result, err = m.status()
+		result, err = m.status(true)
 	case "logs":
 		result.Text = m.store.logs()
 	case "preflight", "doctor":
@@ -569,31 +583,10 @@ func (m *manager) handle(req Request) (result Reply) {
 			err = errors.New("package is stopped")
 			break
 		}
-		err = m.checked()
 		if req.Action == "doctor" {
-			var statusErr error
-			result, statusErr = m.status()
-			err = errors.Join(err, statusErr)
-			result.Text = "Kernel, module, link, storage, profile and route checks"
-			for _, s := range result.Interfaces {
-				if s.Error != "" {
-					err = errors.Join(err, fmt.Errorf("%s: %s", s.Name, s.Error))
-				}
-				if p, e := m.store.load(s.Name); e == nil {
-					if _, e = m.preview(s.Name, p, false); e != nil {
-						err = errors.Join(err, e)
-					}
-					if s.Up && s.Config != nil {
-						active := s.Config
-						if s.Live != nil {
-							active = s.Live
-						}
-						if j, e := m.readJournal(s.Name); e == nil && j != nil {
-							err = errors.Join(err, m.verifyNetwork(s.Name, j, active))
-						}
-					}
-				}
-			}
+			result, err = m.doctor()
+		} else {
+			err = m.checked()
 		}
 	default:
 		if !m.active && req.Action != "down" && req.Action != "disable" {
@@ -604,14 +597,16 @@ func (m *manager) handle(req Request) (result Reply) {
 	}
 	result.Installed = true
 	result.Active = m.active
-	result.Module = m.ready && modulePresent("wireguard")
+	result.Module = m.ready && m.moduleMatches()
 	result.Now = time.Now().Unix()
 	result.System = m.system
 	result.LastError = m.lastError
 	result.OK = err == nil
 	if err != nil {
 		result.Error = err.Error()
-		if validName(req.Name) {
+		if errors.Is(err, errChanged) {
+			result.Code = "PROFILE_CHANGED"
+		} else if validName(req.Name) {
 			m.failures[req.Name] = err.Error()
 		}
 	} else if req.Action != "status" && req.Action != "preview" {

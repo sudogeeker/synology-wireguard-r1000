@@ -3,6 +3,7 @@
 // Chromium's only application origin is intercepted here. The CGI runs inside the
 // QEMU guest and receives requests over a private Unix socket attached to its UART.
 const assert = require("node:assert/strict");
+const {randomBytes} = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
@@ -25,6 +26,7 @@ async function exercise(conn) {
   let who = "a";
   let latest;
   const errors = [];
+  const secrets = [randomBytes(32).toString("base64"), randomBytes(32).toString("base64")];
   async function read() {
     const item = await lines.next();
     if (item.done) throw new Error("Guest closed the test UART");
@@ -78,6 +80,7 @@ async function exercise(conn) {
       const action = req.postDataJSON().action;
       const reply = JSON.parse(body);
       assert.ok(!/PrivateKey|PresharedKey/i.test(body));
+      assert.ok(!secrets.some(key => body.includes(key)), "secret in CGI response");
       if (action === "status") latest = reply;
       else console.log("Operation",action,reply.ok ? "OK" : reply.code || "rejected");
     }
@@ -173,6 +176,77 @@ async function exercise(conn) {
         who = "b";
         await button("Encrypted backup").click();
         await button("Restore").waitFor();
+        await button("Edit").click();
+        await input("mtu").fill("1388");
+        await button("Save profile").click();
+        await page.waitForFunction(() => state.interfaces[0].draft);
+        assert.equal(latest.interfaces[0].live.mtu,1392);
+        assert.equal(latest.interfaces[0].config.mtu,1388);
+        await button("Restore").click();
+        await page.locator("#notice").getByText(/sign back in/i).waitFor();
+        who = "a";
+        await button("Restore").click();
+        await page.waitForFunction(() => !state.interfaces[0].draft);
+        assert.equal(latest.interfaces[0].config.mtu,1392);
+        assert.ok(latest.interfaces[0].enabled && latest.interfaces[0].up);
+
+        // Files exist only in browser memory. The first contains a forbidden hook.
+        const profile = ["[Interface]", "Address = 10.78.0.2/32", "PrivateKey = "+secrets[0],
+          "DNS = 10.78.0.1", "[Peer]", "PublicKey = "+serverKey, "PresharedKey = "+secrets[1],
+          "AllowedIPs = 10.78.0.1/32", "Endpoint = server.test:51820", "PersistentKeepalive = 25"].join("\n");
+        const upload = async raw => {
+          await input("file").setInputFiles({name:"wg2.conf",mimeType:"text/plain",buffer:Buffer.from(raw)});
+          await button("Save profile").click();
+        };
+        await button("Import .conf").click();
+        await input("name").fill("wg2");
+        await input("target").fill("10.78.0.1");
+        await upload(profile.replace("[Interface]","[Interface]\nPostUp = false"));
+        await dialog.locator(".feedback").getByText(/unsupported interface field or hook/i).waitFor();
+        await readyUI();
+        assert.equal(latest.interfaces.length,1);
+        await upload(profile);
+        await page.getByRole("heading",{name:"wg2",exact:true}).waitFor();
+        assert.equal(latest.interfaces.length,2);
+        assert.ok(await boot.isDisabled());
+        const downloading = page.waitForEvent("download");
+        await button("Export without secrets").click();
+        const saved = fs.readFileSync(await (await downloading).path(),"utf8");
+        assert.ok(saved.includes("PublicKey = "+serverKey) && saved.includes("DNS = 10.78.0.1"));
+        assert.ok(!/PrivateKey|PresharedKey/i.test(saved) && !secrets.some(key => saved.includes(key)));
+        await readyUI();
+        await button("Edit").click();
+        assert.equal(await input("psk").inputValue(),"");
+        await button("Add peer").click();
+        await input("public").last().fill(key);
+        await input("allowed").last().fill("10.78.0.3/32");
+        await button("Save profile").click();
+        await page.waitForFunction(() => state.interfaces[1]?.config.peers.length === 2);
+        await button("Edit").click();
+        await button("Remove peer").last().click();
+        await button("Save profile").click();
+        await page.waitForFunction(() => state.interfaces[1]?.config.peers.length === 1);
+        await button("Clear PSK").click();
+        await page.waitForFunction(() => state.interfaces[1]?.draft);
+        await button("Restore last working profile").click();
+        await page.waitForFunction(() => !state.interfaces[1]?.draft);
+        await button("Delete tunnel permanently").click();
+        await input("word").fill("PURGE");
+        await dialog.locator("button[type=submit]").click();
+        await dialog.locator(".feedback").getByText(/sign back in/i).waitFor();
+        who = "b";
+        await dialog.locator("button[type=submit]").click();
+        await page.waitForFunction(() => state.interfaces.length === 1);
+        await button("Diagnostics").click();
+        await dialog.getByText(/wireguard\.ko 1\.0\.20220627/).waitFor();
+        await button("Close",dialog).click();
+        await button("Event log").click();
+        await dialog.getByText(/wg2 remove ok/).waitFor();
+        await button("Close",dialog).click();
+        await button("Test service").click();
+        await readyUI();
+        await page.getByText("Reachable",{exact:true}).waitFor();
+        console.log("Verified encrypted restore, .conf import, secret redaction, multiple tunnels, peer changes and deletion");
         await language.selectOption("zh-Hant");
         await picture("connected");
         await page.setViewportSize({width:390,height:844});
