@@ -4,9 +4,11 @@ import argparse
 import gzip
 from hashlib import sha256
 from io import BytesIO
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -22,7 +24,9 @@ def run(*args):
 
 
 def sign(data, key, public):
-    if not key.is_file() or key.is_symlink() or key.stat().st_mode & 0o077:
+    info = key.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+            stat.S_IMODE(info.st_mode) not in (0o600, 0o400)):
         raise ValueError("use a private signing key with mode 0600 or 0400")
     with tempfile.TemporaryDirectory() as tmp:
         message, signature = Path(tmp) / "input", Path(tmp) / "signature"
@@ -99,4 +103,4 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("--key", type=Path, required=True)
     args = parser.parse_args()
-    release(args.version, args.key.resolve())
+    release(args.version, args.key.absolute())

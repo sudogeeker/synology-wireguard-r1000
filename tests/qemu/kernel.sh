@@ -8,12 +8,18 @@ sdk=${SDK:-$root/build/sdk}
 src=$root/build/work/linux-4.4.x
 hydrogen=$sdk/usr/local/sysroot/usr/include/hydrogen
 archive=build/cache/linux-4.4.x.txz
+digest=b5f45017809b5f1cbf4258a561039a2bbf72b1b385026793d0417c68aa061290
 install -d -m 0700 "$vm"
-if [[ ! -f $archive ]]; then
-    curl -fsSL --retry 4 -o "$archive" \
+if [[ ! -f $archive ]] || ! echo "$digest  $archive" | sha256sum -c --status; then
+    tmp=$(mktemp "$archive.XXXXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 -o "$tmp" \
         'https://global.synologydownload.com/download/ToolChain/Synology%20NAS%20GPL%20Source/7.4-90080/r1000/linux-4.4.x.txz'
+    echo "$digest  $tmp" | sha256sum -c -
+    mv -f "$tmp" "$archive"
+    trap - EXIT
 fi
-echo 'b5f45017809b5f1cbf4258a561039a2bbf72b1b385026793d0417c68aa061290  build/cache/linux-4.4.x.txz' | sha256sum -c -
+echo "Verified $archive"
 if [[ ! -e $vm/prepared ]]; then
     rm -rf "$src"
     tar -xJf "$archive" -C build/work

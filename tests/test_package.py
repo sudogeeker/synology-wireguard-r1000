@@ -54,22 +54,26 @@ def lifecycle(tmp, spk, payload):
         (tmp / name).write_bytes(data)
 
     def call(script, *args, code=0, **variables):
-        outcome = subprocess.run(["sh", str(tmp / script), *args], cwd=tmp, env=env | variables)
+        outcome = subprocess.run(["sh", str(tmp / script), *args], cwd=tmp, env=env | variables,
+                                 stderr=subprocess.PIPE if code else None)
         assert outcome.returncode == code, (script, args, outcome.returncode)
 
+    call("preinst", SYNOPKG_DSM_ARCH="r1000nk", code=1)
     call("postinst")
-    for _ in range(2):
-        call("start-stop-status", "start")
-        call("start-stop-status", "status")
-    assert (tmp / "var/started").stat().st_mode & 0o777 == 0o600
+    # Exercise both edges only on a builder without a real SynoWG installation.
+    fixture_only = not Path("/run/synowg/local.sock").is_socket()
+    if fixture_only:
+        for _ in range(2):
+            call("start-stop-status", "start")
+            call("start-stop-status", "status")
+        assert (tmp / "var/started").stat().st_mode & 0o777 == 0o600
     call("preupgrade", SYNOPKG_OLD_PKGVER=VERSION, SYNOPKG_PKGVER="9.0.0-0050")
     call("preupgrade", SYNOPKG_OLD_PKGVER=VERSION)
     call("preupgrade", SYNOPKG_OLD_PKGVER="99.9.9-9999", code=1)
     call("preupgrade", SYNOPKG_OLD_PKGVER=VERSION, SYNOPKG_PKGVER="9.0.0-fake", code=1)
     call("preuninst", SYNOPKG_PKG_STATUS="UPGRADE")
     call("postupgrade")
-    # Never contact a real installed helper from a packaging test.
-    if not Path("/run/synowg/local.sock").is_socket():
+    if fixture_only:
         for _ in range(2):
             call("start-stop-status", "stop")
             call("start-stop-status", "status", code=3)

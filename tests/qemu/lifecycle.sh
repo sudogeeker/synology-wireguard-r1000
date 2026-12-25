@@ -325,6 +325,29 @@ if [[ $phase == delay ]];then
     test "$index" != "$(cat /sys/class/net/wg0/ifindex)"
     wait_for peer ping -c 1 -W 2 10.77.0.2
     echo 'SYNOWG TEST recovered disappeared interface and handshake'
+    failures() { grep -c "wg0 retry failed" /usr/local/etc/synowg/events.log; }
+    was=$(failures)
+    : > /etc/hosts
+    ip link del wg0
+    pending() { [[ $(failures) -gt $was ]]; }
+    wait_for pending
+    "$admin" disable wg0
+    current=$(failures)
+    echo "198.18.0.2 server.test" > /etc/hosts
+    sleep 12
+    [[ ! -e /sys/class/net/wg0 && $(failures) == "$current" ]]
+    echo 'SYNOWG TEST disabling during DNS failure cancelled retries even after name resolution returned'
+    "$admin" up wg0
+    "$admin" test wg0
+    "$admin" enable wg0
+    index=$(cat /sys/class/net/wg0/ifindex)
+    # Simulated version metadata change only. The running GPL kernel stays the same.
+    sed -i 's/smallfixnumber="2"/smallfixnumber="3"/' /etc.defaults/VERSION
+    rechecked() { "$admin" --json status | grep -q '7.4.1-90080-3 x86_64 4.4.302+'; }
+    wait_for rechecked
+    wait_for peer ping -c 1 -W 2 10.77.0.2
+    test "$index" != "$(cat /sys/class/net/wg0/ifindex)"
+    echo 'SYNOWG TEST simulated DSM revision change repeated compatibility checks and restored verified tunnel'
 fi
 if [[ $phase == gateway || $phase == trial ]];then
     ip netns add home

@@ -81,6 +81,22 @@ async function exercise() {
             await button("Confirm changes").click();
             await boot.check();
             await page.waitForFunction(() => state.interfaces[0].enabled);
+            // Send a full-sized but untrusted upload. It must traverse the same
+            // HTTPS CGI path as a real update without disturbing the live tunnel.
+            const version = await page.evaluate(() => state.version);
+            await button("Helper").click();
+            const invalid = Buffer.alloc(fs.statSync("artifacts/synowg").size);
+            invalid.write("invalid update\n");
+            await input("update").setInputFiles({name:"invalid.swu", mimeType:"application/octet-stream", buffer:invalid});
+            const submit = page.locator("dialog button[type=submit]");
+            await submit.click();
+            await page.locator("dialog .feedback").getByText(/sign back in/i).waitFor();
+            await login("test-admin-b");
+            await submit.click();
+            await page.locator("dialog .feedback").getByText(/untrusted, incompatible or outdated update/i).waitFor();
+            await button("Close",page.locator("dialog")).click();
+            assert.ok(await page.evaluate(v => state.version === v && state.interfaces[0].up,version));
+            console.log("SYNOWG TEST HTTPS GUI required a second login and rejected an untrusted update");
             await context.clearCookies();
             await page.getByText(/Sign in again with a DSM administrator/).waitFor();
             console.log("SYNOWG TEST HTTPS GUI created, tested, confirmed, enabled and logged out");

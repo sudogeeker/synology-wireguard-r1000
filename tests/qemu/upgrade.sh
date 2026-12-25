@@ -65,8 +65,25 @@ grep -q 'previous version restored' /run/error
 "$admin" --json status | grep -q '"failedRelease":"1.0.0-0001"'
 mv /run/compatible /etc.defaults/synoinfo.conf
 echo 'SYNOWG TEST failed signed activation rolled back automatically'
-"$admin" upgrade /updates/verified.swu
+upload() {
+    local file=/updates/verified.swu size
+    size=$(stat -c %s "$file")
+    HTTP_COOKIE="id=test-admin-$1" CONTENT_TYPE=application/octet-stream CONTENT_LENGTH="$size" \
+        su -s /bin/sh http -c "$pkg/target/ui/index.cgi" < "$file" > /run/upload-response
+}
+upload a
+grep -q '"code":"LOGIN_AGAIN"' /run/upload-response
+upload a
+grep -q '"code":"LOGIN_AGAIN"' /run/upload-response
+upload b
+grep -q '"ok":true' /run/upload-response
+grep -q '"id":"1.0.0-0001"' /run/upload-response
+for _ in $(seq 1 40);do
+    if [[ $("$admin" --version) == 1.0.0-0001 ]]; then break; fi
+    sleep .5
+done
 [[ $("$admin" --version) == 1.0.0-0001 ]]
+echo 'SYNOWG TEST packaged CGI accepted signed update only after distinct administrator login'
 "$admin" preflight
 "$admin" helper-rollback
 [[ $("$admin" --version) == 0.9.0-0000 ]]

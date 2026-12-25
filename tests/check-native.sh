@@ -16,7 +16,11 @@ symbols=build/sdk/usr/local/sysroot/usr/lib/modules/DSM-7.4/build/Module.symvers
 awk 'NR==FNR {known[$2]=1;next} $7=="UND" && $5=="GLOBAL" && !known[$8] {
     print "Missing exported kernel symbol", $8; bad=1
 } END {exit bad}' "$symbols" <(readelf -Ws "$mod")
-if grep -Eq 'wireguard-go|WG_QUICK_USERSPACE_IMPLEMENTATION|eval |resolvconf |route del|rule del' build/out/wg-quick; then
+if grep -aEq '/(var/)?run/wireguard/|wireguard-go|WG_QUICK_USERSPACE_IMPLEMENTATION' build/out/wg build/out/wg-quick; then
+    echo 'Unexpected userspace WireGuard path in native tools' >&2
+    exit 1
+fi
+if grep -Eq 'eval |resolvconf |route del|rule del' build/out/wg-quick; then
     exit 1
 fi
 bash -n build/out/wg-quick
