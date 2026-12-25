@@ -1,0 +1,259 @@
+package synowg
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// This test can run only in the PID and network namespace prepared by tests/linux.sh.
+func TestIsolatedLinux(t *testing.T) {
+	bin := os.Getenv("SYNOWG_TEST_BIN")
+	if bin == "" {
+		t.Skip("run make test-linux")
+	}
+	if os.Getppid() != 1 || os.Geteuid() != 0 {
+		t.Fatal("namespace fixture required")
+	}
+	dir := t.TempDir()
+	s, err := openStore(filepath.Join(dir, "private"), filepath.Join(dir, "run"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	managerForBoot := func() *manager {
+		m := newManager(s, bin, nil)
+		m.platform = func() (string, error) { return "isolated-host-kernel", nil }
+		m.module = func() (bool, error) {
+			if !modulePresent("wireguard") {
+				return false, errors.New("no kernel module")
+			}
+			return false, nil
+		}
+		m.firewall = func(bool) error { return nil }
+		m.tick(true, time.Now())
+		return m
+	}
+	m := managerForBoot()
+	command := func(program string, args ...string) string {
+		t.Helper()
+		out, e := m.cmd(program, args...)
+		if e != nil {
+			t.Fatalf("%s failed: %v", program, e)
+		}
+		return out
+	}
+	if command("ip", "route", "show", "default") != "default via 198.18.0.2 dev client" {
+		t.Fatal("wrong network namespace")
+	}
+	initial := command("ip", "route", "show", "table", "main")
+	initialFW := command("iptables", "-S")
+	operation := func(r Request) Reply {
+		t.Helper()
+		reply := m.handle(r)
+		if !reply.OK {
+			t.Fatalf("%s: %s", r.Action, reply.Error)
+		}
+		return reply
+	}
+	do := func(action string) Reply {
+		t.Helper()
+		return operation(Request{Action: action, Name: "wg0"})
+	}
+	apply := func(action string) Reply {
+		t.Helper()
+		preview := do("preview")
+		return operation(Request{Action: action, Name: "wg0", Token: preview.Token})
+	}
+	failed := func(r Request) {
+		t.Helper()
+		if m.handle(r).OK {
+			t.Fatalf("unexpected success: %s", r.Action)
+		}
+	}
+	now := func() Status {
+		t.Helper()
+		return do("status").Interfaces[0]
+	}
+	server := func(args ...string) string {
+		t.Helper()
+		return command("ip", append([]string{"netns", "exec", "server"}, args...)...)
+	}
+	up := func(want bool) {
+		t.Helper()
+		if now().Up != want {
+			t.Fatalf("expected up=%t", want)
+		}
+	}
+	checkForward := func(value string) {
+		t.Helper()
+		if readValue("/proc/sys/net/ipv4/ip_forward") != value {
+			t.Fatal("global forwarding changed")
+		}
+	}
+	do("preflight")
+	key := command("wg", "genkey")
+	psk := command("wg", "genpsk")
+	serverKey := command("wg", "genkey")
+	public, e := m.public(serverKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(dir, "server.key")
+	pskPath := filepath.Join(dir, "psk")
+	if e = atomicFile(path, []byte(serverKey+"\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = atomicFile(pskPath, []byte(psk+"\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	cfg := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.77.0.2/32\nMTU = 1392\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = 10.77.0.1/32\nEndpoint = 198.18.0.2:51820\nPersistentKeepalive = 25\n", key, public, psk)
+	operation(Request{Action: "import", Name: "wg0", Config: cfg, Target: "10.77.0.1"})
+	failed(Request{Action: "enable", Name: "wg0"})
+	failed(Request{Action: "up", Name: "wg0"})
+	failed(Request{Action: "import", Name: "wg0", Config: cfg + "PostUp = false\n"})
+	command("ip", "link", "add", "wg0", "type", "wireguard")
+	failed(Request{Action: "preview", Name: "wg0"})
+	failed(Request{Action: "down", Name: "wg0"})
+	command("ip", "link", "show", "wg0")
+	command("ip", "link", "del", "wg0")
+	command("ip", "route", "add", "10.77.0.0/24", "dev", "client")
+	failed(Request{Action: "preview", Name: "wg0"})
+	command("ip", "route", "del", "10.77.0.0/24", "dev", "client")
+	apply("up")
+	up(true)
+	if s := now(); s.Type != "wireguard" || len(s.Peers) != 1 || s.Peers[0].State != "never" {
+		t.Fatal("false handshake")
+	}
+	failed(Request{Action: "test", Name: "wg0"})
+	failed(Request{Action: "confirm", Name: "wg0"})
+	m.expire(time.Now().Add(3 * time.Minute))
+	up(false)
+	t.Log("foreign interface and route protected, missing handshake and unconfirmed trial rolled back")
+	server(filepath.Join(bin, "wg"), "set", "wgserver", "listen-port", "51820", "private-key", path,
+		"peer", now().PublicKey, "preshared-key", pskPath, "allowed-ips", "10.77.0.2/32,192.168.54.0/24")
+	apply("up")
+	do("up")
+	do("test")
+	do("confirm")
+	do("enable")
+	do("enable")
+	server("ping", "-c", "2", "-W", "2", "10.77.0.2")
+	st := now()
+	if len(st.Peers) != 1 || st.Peers[0].RX == 0 || st.Peers[0].TX == 0 || st.Peers[0].State != "recent" || !st.Service.fresh() {
+		t.Fatal("invalid handshake, traffic or service state")
+	}
+	if !strings.Contains(command("ip", "route", "get", "10.77.0.1"), "dev wg0") {
+		t.Fatal("wrong route")
+	}
+	t.Logf("real bidirectional peer traffic RX=%d TX=%d", st.Peers[0].RX, st.Peers[0].TX)
+	checkForward("0")
+	apply("restart")
+	up(true)
+	do("down")
+	do("down")
+	for i := 0; i < 2; i++ {
+		m = managerForBoot()
+		up(true)
+		do("test")
+		server("ping", "-c", "1", "-W", "2", "10.77.0.2")
+		if i == 0 {
+			m.tick(false, time.Now())
+			up(false)
+		}
+	}
+	command("ip", "link", "del", "wg0")
+	m.tick(true, time.Now())
+	up(true)
+	do("disable")
+	do("disable")
+	m.tick(false, time.Now())
+	m = managerForBoot()
+	up(false)
+	t.Log("two simulated package boots, link recovery and disable verified")
+	apply("up")
+	backup := do("backup")
+	edit := Request{Action: "edit", Name: "wg0", Config: strings.Replace(do("export").Text, "1392", "1380", 1), Target: "10.77.0.1"}
+	operation(edit)
+	run := m.run
+	m.run = func(stdin []byte, program string, args ...string) (string, error) {
+		if program == "ip" && strings.Contains(strings.Join(args, " "), "mtu 1380") {
+			return "", errors.New("injected MTU failure")
+		}
+		return run(stdin, program, args...)
+	}
+	ticket := do("preview")
+	failed(Request{Action: "up", Name: "wg0", Token: ticket.Token})
+	m.run = run
+	up(true)
+	do("test")
+	if !strings.Contains(command("ip", "link", "show", "wg0"), "mtu 1392") {
+		t.Fatal("did not restore old MTU")
+	}
+	operation(Request{Action: "restore", Name: "wg0", ID: backup.ID})
+	apply("restart")
+	do("test")
+	checkForward("0")
+	gateway := &Gateway{LAN: "eth0", Source: netip.MustParsePrefix("10.77.0.1/32"), Network: netip.MustParsePrefix("192.168.54.0/24"), NAT: true, Forward: true}
+	operation(Request{Action: "gateway", Name: "wg0", Gateway: gateway})
+	apply("up")
+	do("test")
+	do("confirm")
+	server("ping", "-c", "2", "-W", "3", "192.168.54.2")
+	checkForward("0")
+	if readValue(forwardPath("ipv4", "eth0")) != "1" {
+		t.Fatal("missing LAN forwarding")
+	}
+	do("down")
+	if readValue(forwardPath("ipv4", "eth0")) != "0" {
+		t.Fatal("leaked per-link forwarding")
+	}
+	if command("iptables", "-S") != initialFW {
+		t.Fatal("foreign firewall changed")
+	}
+	if err = os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	apply("up")
+	do("test")
+	server("ping", "-c", "1", "-W", "3", "192.168.54.2")
+	do("down")
+	checkForward("1")
+	operation(Request{Action: "endpoint", Name: "wg0"})
+	apply("up")
+	do("test")
+	do("confirm")
+	do("down")
+	checkForward("1")
+	t.Log("scoped gateway and NAT, LAN reachability and forwarding originally 0 and 1 verified")
+	status, _ := json.Marshal(do("status"))
+	for _, secret := range []string{key, psk} {
+		for _, text := range []string{string(status), do("export").Text, do("logs").Text, readValue(filepath.Join(s.dir, "wg0.sealed"))} {
+			if strings.Contains(text, secret) {
+				t.Fatal("secret disclosure")
+			}
+		}
+	}
+	if command("ip", "route", "show", "table", "main") != initial {
+		t.Fatal("route leak")
+	}
+	failed(Request{Action: "remove", Name: "wg0"})
+	operation(Request{Action: "remove", Name: "wg0", Confirm: "PURGE"})
+	if len(do("status").Interfaces) != 0 {
+		t.Fatal("profile not removed")
+	}
+	// Verify the packaged upstream wg-quick path as well as the managed netlink path.
+	quick := filepath.Join(dir, "quick0.conf")
+	if err = atomicFile(quick, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	command(filepath.Join(bin, "wg-quick"), "up", quick)
+	command("ping", "-c", "1", "-W", "3", "10.77.0.1")
+	command(filepath.Join(bin, "wg-quick"), "down", quick)
+	t.Log("kernel-only wg-quick, encrypted profiles, redaction and explicit removal verified")
+}

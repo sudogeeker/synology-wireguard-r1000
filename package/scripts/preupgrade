@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+# Reject downgrades. The independently authorized helper has its own signature and version checks.
+awk -v old="${SYNOPKG_OLD_PKGVER:-}" -v new="${SYNOPKG_PKGVER:-}" '
+BEGIN {
+    if (old == "" || new == "") exit 1
+    if (split(old,a,/[.-]/) != 4 || split(new,b,/[.-]/) != 4) exit 1
+    for (i = 1; i <= 4; i++) {
+        if (a[i] !~ /^[0-9]+$/ || b[i] !~ /^[0-9]+$/) exit 1
+    }
+    for (i = 1; i <= 4; i++) {
+        if (a[i]+0 > b[i]+0) exit 1
+        if (a[i]+0 < b[i]+0) exit 0
+    }
+}'

@@ -1,0 +1,81 @@
+--- a/src/ipc.c
++++ b/src/ipc.c
+@@ -40,59 +40,27 @@
+ 	return 0;
+ }
+ 
+-#include "ipc-uapi.h"
+-#if defined(__linux__)
+ #include "ipc-linux.h"
+-#elif defined(__OpenBSD__)
+-#include "ipc-openbsd.h"
+-#elif defined(__FreeBSD__)
+-#include "ipc-freebsd.h"
+-#elif defined(_WIN32)
+-#include "ipc-windows.h"
+-#endif
+ 
+-/* first\0second\0third\0forth\0last\0\0 */
+ char *ipc_list_devices(void)
+ {
+ 	struct string_list list = { 0 };
+-	int ret;
++	int ret = kernel_get_wireguard_interfaces(&list);
+ 
+-#ifdef IPC_SUPPORTS_KERNEL_INTERFACE
+-	ret = kernel_get_wireguard_interfaces(&list);
+-	if (ret < 0)
+-		goto cleanup;
+-#endif
+-	ret = userspace_get_wireguard_interfaces(&list);
+-	if (ret < 0)
+-		goto cleanup;
+-
+-cleanup:
+ 	errno = -ret;
+ 	if (errno) {
+ 		free(list.buffer);
+ 		return NULL;
+ 	}
+-	return list.buffer ?: strdup("\0");
++	return list.buffer ?: strdup("");
+ }
+ 
+ int ipc_get_device(struct wgdevice **dev, const char *iface)
+ {
+-#ifdef IPC_SUPPORTS_KERNEL_INTERFACE
+-	if (userspace_has_wireguard_interface(iface))
+-		return userspace_get_device(dev, iface);
+ 	return kernel_get_device(dev, iface);
+-#else
+-	return userspace_get_device(dev, iface);
+-#endif
+ }
+ 
+ int ipc_set_device(struct wgdevice *dev)
+ {
+-#ifdef IPC_SUPPORTS_KERNEL_INTERFACE
+-	if (userspace_has_wireguard_interface(dev->name))
+-		return userspace_set_device(dev);
+ 	return kernel_set_device(dev);
+-#else
+-	return userspace_set_device(dev);
+-#endif
+ }
+--- a/src/wg-quick/linux.bash
++++ b/src/wg-quick/linux.bash
+@@ -87,13 +87,7 @@
+ }
+ 
+ add_if() {
+-	local ret
+-	if ! cmd ip link add dev "$INTERFACE" type wireguard; then
+-		ret=$?
+-		[[ -e /sys/module/wireguard ]] || ! command -v "${WG_QUICK_USERSPACE_IMPLEMENTATION:-wireguard-go}" >/dev/null && exit $ret
+-		echo "[!] Missing WireGuard kernel module. Falling back to slow userspace implementation." >&2
+-		cmd "${WG_QUICK_USERSPACE_IMPLEMENTATION:-wireguard-go}" "$INTERFACE"
+-	fi
++	cmd ip link add dev "$INTERFACE" type wireguard
+ }
+ 
+ del_if() {

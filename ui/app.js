@@ -1,0 +1,419 @@
+"use strict";
+const main = document.querySelector("#main");
+const menu = document.querySelector("#actions");
+const language = document.querySelector("#language");
+const dialog = document.querySelector("#dialog");
+const notice = document.querySelector("#notice");
+const { version, digest } = document.body.dataset;
+const repository = "https://github.com/sudogeeker/synology-wireguard-r1000";
+const preferred = navigator.language.toLowerCase();
+const guess = /^zh-(tw|hk|mo|hant)/.test(preferred) ? "zh-Hant" : preferred.startsWith("zh") ? "zh-Hans" : "en";
+language.value = localStorage.getItem("synowg-language") || guess;
+document.documentElement.lang = language.value;
+
+let selected = "";
+let state = null;
+let busy = false;
+let expired = false;
+let timeout;
+
+function t(key) {
+  return messages[key]?.[language.selectedIndex] || key;
+}
+function el(tag, attrs, ...children) {
+  const element = document.createElement(tag);
+  Object.assign(element, attrs);
+  element.append(...children.filter(child => child != null));
+  return element;
+}
+const box = (cls, ...items) => el("div", {className: cls}, ...items);
+const actions = (...items) => box("actions", ...items);
+const row = (...items) => box("row", ...items);
+const muted = text => el("span", {className: "muted"}, text);
+const text = content => el("p", {}, content);
+const title = content => el("h2", {}, content);
+const button = (label, onclick, className = "", disabled = false) =>
+  el("button", {type: "button", onclick, className, disabled}, label);
+const tag = (label, cls = "") => el("span", {className: "pill " + cls}, label);
+const stamp = unix => new Date(unix * 1000).toLocaleString(language.value);
+const check = (label, input) => el("label", {className: "check"}, input, label);
+
+function show(message) {
+  if (dialog.open) {
+    const area = dialog.querySelector(".feedback");
+    area.textContent = message;
+    area.hidden = false;
+    area.scrollIntoView({block: "nearest"});
+    return;
+  }
+  notice.textContent = message;
+  notice.hidden = false;
+  clearTimeout(timeout);
+  timeout = setTimeout(() => { notice.hidden = true; }, 7500);
+}
+
+function modal(label, ...children) {
+  notice.hidden = true;
+  dialog.replaceChildren(
+    box("row heading", title(label), button(t("closed"), () => dialog.close(), "plain")),
+    box("stack", ...children, box("notice error feedback"))
+  );
+  dialog.querySelector(".feedback").hidden = true;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+dialog.onclose = () => { if (!dialog.open) dialog.replaceChildren(); };
+
+async function copy(content) {
+  try {
+    await navigator.clipboard.writeText(content);
+    show(t("copied"));
+  } catch {
+    modal(t("copy"), el("pre", {}, content));
+  }
+}
+
+async function request(action, values = {}) {
+  const upload = action === "upgrade";
+  const res = await fetch("index.cgi", {
+    method: "POST", credentials: "same-origin", redirect: "error",
+    headers: {"Content-Type": upload ? "application/octet-stream" : "application/json", "X-SynoWG": "1"},
+    body: upload ? values : JSON.stringify({action, ...values})
+  });
+  if (res.status === 403 || res.status === 401) {
+    expired = true;
+    dialog.close();
+    dialog.replaceChildren();
+    state = null;
+    menu.replaceChildren();
+    main.replaceChildren(box("notice error", t("session")));
+    throw new Error(t("session"));
+  }
+  if (!res.ok) throw new Error(t("error"));
+  const reply = await res.json();
+  if (!reply.ok) throw new Error(reply.code === "LOGIN_AGAIN" ? t("again") : reply.error || t("error"));
+  return reply;
+}
+
+async function refresh() {
+  if (expired || busy || document.hidden) return;
+  busy = true;
+  try {
+    state = await request("status");
+    render();
+  } catch (err) {
+    if (!expired) {
+      dialog.close();
+      state = null;
+      menu.replaceChildren();
+      main.replaceChildren(box("notice error", t("offline"), button(t("check"), refresh)));
+    }
+  } finally {
+    main.setAttribute("aria-busy", "false");
+    busy = false;
+  }
+}
+
+async function run(action, values = {}, success) {
+  if (busy || expired) return;
+  busy = true;
+  document.body.setAttribute("aria-busy","true");
+  try {
+    const result = await request(action, values);
+    if (success) success(result);
+    else {
+      dialog.close();
+      show(["upgrade", "helper-rollback", "revoke"].includes(action) ? t("accepted") : t("done"));
+    }
+  } catch (err) {
+    if (!expired) show(err.message);
+  } finally {
+    busy = false;
+    document.body.setAttribute("aria-busy","false");
+    await refresh();
+  }
+}
+
+function setup() {
+  const cmd = document.querySelector("#bootstrap").content.textContent.trim();
+  main.replaceChildren(box("panel stack setup",
+    row(el("h1", {}, t("initializing")), tag(version)),
+    state.code === "HELPER_OFFLINE" ? box("notice", t("offline")) : null,
+    text(t("setupLead")),
+    el("section", {}, title(t("verify")), text(t("verifyHelp")),
+      el("a", {href: repository + "/releases", target: "_blank", rel: "noopener noreferrer"}, repository + "/releases"),
+      el("pre", {}, "SHA-256  " + digest)),
+    el("section", {}, title(t("setupCommand")), el("pre", {}, cmd), text(t("setupEnd")),
+      actions(button(t("copy"), () => copy(cmd), "primary"), button(t("check"), refresh))),
+    el("section", {}, title(t("scope")), text(t("scopeHelp")),
+      el("pre", {}, "/usr/local/bin/synowg\n/usr/local/libexec/synowg\n/usr/local/etc/synowg\n/etc/systemd/system/synowg-helper.service\n/run/synowg/local.sock"),
+      text(t("revokeHelp")))
+  ));
+}
+
+function field(label, options, full = false) {
+  const input = el("input", {autocomplete: "off", spellcheck: false, ...options});
+  return el("label", {className: full ? "fill" : ""}, label, input);
+}
+
+function form(submit, handler, ...content) {
+  const f = el("form", {autocomplete:"off"}, ...content,
+    actions(el("button", {className:"primary", type:"submit"}, submit),button(t("cancel"), () => dialog.close())));
+  f.onsubmit = async event => {
+    event.preventDefault();
+    try { await handler(f); } catch (err) { show(err.message); }
+  };
+  return f;
+}
+
+function peerFields(p = {}) {
+  const group = el("fieldset", {className:"peer-edit"}, el("legend",{},t("peer")),
+    box("fields",
+      field(t("pk"), {name:"public", value:p.publicKey || "", required:true, maxLength:44}, true),
+      field("Endpoint", {name:"endpoint", value:p.endpoint || "", placeholder:"vpn.example.com:51820"}),
+      field("PersistentKeepalive", {name:"keepalive", type:"number", min:0, max:65535, value:p.keepalive ?? 25}),
+      field("AllowedIPs", {name:"allowed", value:(p.allowedIPs || []).join(", "), required:true, placeholder:"10.77.0.1/32, 10.77.0.3/32"}, true),
+      field(t("psk"), {name:"psk", type:"password", autocomplete:"new-password", maxLength:44, placeholder:p.publicKey ? t("keep") : ""}, true)
+    ),
+    row(muted(""), button(t("delPeer"),() => group.remove(),"danger"))
+  );
+  return group;
+}
+
+function editProfile(item) {
+  const c = item?.config || {};
+  const gateway = c.gateway;
+  const peers = box("stack", ...(c.peers || []).map(peerFields));
+  const gatewayOn = el("input", {type:"checkbox", checked:!!gateway});
+  const routing = el("fieldset", {hidden:!gateway,disabled:!gateway}, text(t("gwHelp")),
+    box("fields",
+      field(t("lan"),{name:"lan", value:gateway?.lan || "",required:true,placeholder:"eth0"}),
+      field(t("source"),{name:"source",value:gateway?.source || "",required:true,placeholder:"10.77.0.3/32"}),
+      field(t("destination"),{name:"network",value:gateway?.network || "",required:true,placeholder:"192.168.50.0/24"},true)),
+    check(t("forward"),el("input",{name:"forward", type:"checkbox", checked:!!gateway?.forward})),
+    check("NAT · MASQUERADE",el("input",{name:"nat",type:"checkbox",checked:!!gateway?.nat}))
+  );
+  gatewayOn.onchange = () => { routing.hidden = routing.disabled = !gatewayOn.checked; };
+  const submit = f => {
+    const data = new FormData(f);
+    const name = data.get("name").trim();
+    const lines = ["[Interface]", "Address = " + data.get("addresses").trim(), "MTU = " + data.get("mtu")];
+    if (data.get("port")) lines.push("ListenPort = " + data.get("port"));
+    if (c.dns?.length) lines.push("DNS = " + c.dns.join(", "));
+    if (c.noRoutes) lines.push("Table = off");
+    for (const group of peers.children) {
+      const value = key => group.querySelector('[name="' + key + '"]').value.trim();
+      lines.push("[Peer]", "PublicKey = " + value("public"), "AllowedIPs = " + value("allowed"));
+      if (value("endpoint")) lines.push("Endpoint = " + value("endpoint"));
+      if (value("keepalive")) lines.push("PersistentKeepalive = " + value("keepalive"));
+      if (value("psk")) lines.push("PresharedKey = " + value("psk"));
+      group.querySelector('[name="psk"]').value = "";
+    }
+    const requestData = {name,config:lines.join("\n"),target:data.get("target").trim()};
+    if (gatewayOn.checked) requestData.gateway = {
+      lan:data.get("lan"),source:data.get("source"),network:data.get("network"),
+      forward:data.has("forward"),nat:data.has("nat")
+    };
+    return run(item ? "edit" : "new", requestData, () => {
+      selected = name;
+      dialog.close();
+      show(t("done"));
+    });
+  };
+  modal(item ? t("edit") + " · " + item.name : t("add"),
+    form(t("save"), submit, !item ? text(t("newHelp")) : null,
+      box("fields",
+        field(t("name"), {name:"name", value:item?.name || "", placeholder:"wg0",readOnly:!!item,required:true,maxLength:15}),
+        field(t("address"), {name:"addresses",value:(c.addresses || []).join(", "),placeholder:"10.77.0.2/32",required:true}),
+        field(t("port"), {name:"port",value:c.listenPort || "",type:"number",min:0,max:65535,placeholder:"0"}),
+        field("MTU",{name:"mtu",value:c.mtu || 1420,type:"number",min:576,max:9000,required:true}),
+        field(t("target"), {name:"target",value:c.target || "",placeholder:"10.77.0.1:443"},true)),
+      muted(t("targetHelp")),
+      peers,
+      actions(button(t("addPeer"),() => peers.append(peerFields()))),
+      check(t("gateway"),gatewayOn),routing
+    )
+  );
+}
+
+function importProfile() {
+  const submit = async f => {
+    const data = new FormData(f);
+    const file = data.get("file");
+    if (file.size > 65536) throw new Error(t("size"));
+    const name = data.get("name").trim();
+    const target = data.get("target").trim();
+    const config = await file.text();
+    await run("import",{name,config,target},() => {selected=name; dialog.close();show(t("done"));});
+  };
+  modal(t("import"), form(t("save"),submit,
+    text(t("importHelp")),field(t("file"),{type:"file",name:"file",accept:".conf",required:true}),
+    field(t("name"),{name:"name",placeholder:"wg0",maxLength:15,required:true}),
+    field(t("target"),{name:"target",placeholder:"10.77.0.1"}),muted(t("targetHelp")),text(t("dns"))
+  ));
+}
+
+function confirmOperation(label,help,word,action,data = {}) {
+  const submit = f => {
+    const input = new FormData(f).get("word");
+    if (input === word) return run(action,{...data,confirm:word});
+  };
+  modal(label,form(label,submit,text(help),field(t("type")+" "+word,{name:"word",required:true,pattern:word})));
+}
+
+function settings() {
+  const upload = async f => {
+    const file = new FormData(f).get("update");
+    if (file.size > 16*1024*1024) throw new Error(t("size"));
+    await run("upgrade",file);
+  };
+  modal(t("manage"), title("SynoWG " + state.version), text(t("scopeHelp")),
+    text(t("upgradeHelp")),form(t("upgrade"),upload,field(t("file"),{type:"file",name:"update",accept:".swu",required:true})),
+    actions(button(t("previous"), () => run("helper-rollback"))),
+    text(t("revokeHelp")),
+    actions(button(t("revoke"), () => confirmOperation(t("revoke"),t("revokeHelp"),"REVOKE","revoke")),
+      button(t("purge"), () => confirmOperation(t("purge"),t("purgeHelp"),"PURGE","revoke"),"danger"))
+  );
+}
+
+function routes(s,action) {
+  run("preview",{name:s.name},reply => {
+    modal(t("preview") + " · " + s.name, text(t("previewHelp")), el("pre",{},reply.routes.join("\n")),
+      actions(button(action === "restart" ? t("restart") : t("connect"),
+        () => run(action,{name:s.name,token:reply.token}),"primary"),button(t("cancel"),()=>dialog.close())));
+  });
+}
+
+function download(name) {
+  run("export",{name},reply => {
+    const link = el("a",{download:name+".redacted.conf",href:URL.createObjectURL(new Blob([reply.text],{type:"text/plain"}))});
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  });
+}
+
+function bytes(n) {
+  let unit = 0;
+  while (n >= 1024 && unit < 4) { n /= 1024; unit++; }
+  return n.toLocaleString(language.value,{maximumFractionDigits:1})+" "+["B","KiB","MiB","GiB","TiB"][unit];
+}
+function handshake(peer) {
+  if (!peer || !peer.handshake) return t("never");
+  const age = Math.floor(Date.now()/1000)-peer.handshake;
+  return peer.state==="recent" && age>=0 ? age+" "+t("seconds") : t("stale");
+}
+function metrics(s) {
+  const peers = s.peers || [];
+  const sum = key => bytes(peers.reduce((total,p)=>total+p[key],0));
+  const latest = peers.reduce((found,p)=>p.handshake>(found?.handshake||0) ? p : found,null);
+  const metric = (label,val,hint) => el("div",{},muted(label),el("strong",{},val),muted(hint));
+  return box("metrics",
+    metric(t("handshake"),s.up ? handshake(latest) : "—",latest ? stamp(latest.handshake) : ""),
+    metric("RX",sum("rx"),s.type || ""),
+    metric("TX",sum("tx"),"MTU "+s.config.mtu)
+  );
+}
+function peerPanel(s) {
+  const container = box("panel",row(title(t("peers")),button(t("edit"),()=>editProfile(s),"plain",!!s.pending)));
+  const live = s.peers || [];
+  const peers = s.config.peers || [];
+  if (!peers.length) container.append(text(t("noPeer")));
+  for (const p of peers) {
+    const stat = live.find(peer=>peer.publicKey===p.publicKey);
+    const status = stat?.state || "never";
+    container.append(box("peer",
+      row(el("h3",{},p.endpoint || t("peer")),tag(s.up ? t(status) : t("down"),stat?.state==="recent" ? "ok" : "")),
+      el("code",{},p.publicKey), text("AllowedIPs · " + p.allowedIPs.join(", ")),
+      row(muted("PersistentKeepalive · " + p.keepalive + " s"), muted("RX "+bytes(stat?.rx||0)+"  /  TX "+bytes(stat?.tx||0))),
+      row(muted(stat?.handshake ? stamp(stat.handshake) : "—"),
+        button(t("clearPSK"),()=>run("peer-clear-psk",{name:s.name,peer:p.publicKey}),"plain",!!s.pending))
+    ));
+  }
+  return container;
+}
+function profilePanel(s) {
+  const name = s.name;
+  if (!s.config) return box("panel",title(name),box("notice error",s.error || t("error")),text(t("repair")));
+  const c = s.config;
+  const pending = !!s.pending;
+  const commands = actions();
+  const boot = el("input",{type:"checkbox",checked:s.enabled,disabled:!s.enabled&&(!s.verified||s.draft||pending)});
+  boot.onchange = () => run(boot.checked?"enable":"disable",{name});
+  if (!s.up || (s.draft && !pending))
+    commands.append(button(s.up?t("apply"):t("connect"),()=>routes(s,"up"),"primary",!state.active || !c.peers?.length));
+  if (s.up) {
+    if (!pending) commands.append(button(t("restart"),()=>routes(s,"restart")));
+    commands.append(button(t("disconnect"),()=>run("down",{name})));
+  }
+  const service = s.service.result || "unknown";
+  const panel = box("panel",
+    row(box("stack", row(el("h1",{},name),tag(s.up?t("up"):t("down"),s.up?"ok":""))),commands),
+    text((c.gateway?"Gateway":"Endpoint")+" · "+c.addresses.join(", ")),
+    metrics(s),
+    box("metricline",actions(el("h3",{},t("service")),tag(t(service),service==="reachable"?"ok":service==="unreachable"?"warn":""),
+      muted((c.target || "—")+(s.service.at?" · "+stamp(s.service.at):""))),
+      button(t("test"),()=>run("test",{name}),pending?"primary":"",!s.up)),
+    box("metricline",check(t("boot"),boot),muted(s.verified&&!s.draft?t("verifyBoot"):t("bootHelp")))
+  );
+  const cards = box("stack");
+  if (s.error) cards.append(box("notice error",s.error,s.retry?text(t("retry")+" "+stamp(s.retry)):null));
+  if (pending) {
+    const left = Math.max(0,s.pending-Math.floor(Date.now()/1000));
+    cards.append(box("notice",t("pending")+" "+left,
+      actions(button(t("confirm"),()=>run("confirm",{name}),"primary",service!=="reachable"),
+        button(t("cancel"),()=>run("cancel",{name})))));
+  } else if (s.draft) cards.append(box("notice",t("draft")));
+  if (c.dns?.length) cards.append(box("notice",t("dns")));
+  if (s.retry && !s.up) commands.append(button(t("cancel"),()=>run("down",{name})));
+  cards.append(panel,peerPanel(s),
+    box("panel stack",row(title(t("key")),button(t("copy"),()=>copy(s.publicKey))),el("code",{},s.publicKey),
+      row(el("h3",{},t("segment")),button(t("copy"),()=>copy(s.server))),el("pre",{},s.server)),
+    box("panel stack",title(t("backups")),text(t("backupHelp")),
+      actions(button(t("backup"),()=>run("backup",{name})),button(t("export"),()=>download(name)),
+        button(t("rollback"),()=>run("rollback",{name}),"",!s.canRollback||pending)),
+      ...(s.backups||[]).slice().reverse().map(id=>row(el("code",{},id),button(t("restore"),()=>run("restore",{name,id}),"",pending))),
+      actions(button(t("remove"),()=>confirmOperation(t("remove"),t("removeHelp"),"PURGE","remove",{name}),"danger",s.enabled||pending)))
+  );
+  return cards;
+}
+
+function render() {
+  menu.replaceChildren();
+  if (!state.installed) return setup();
+  menu.append(button(t("diagnostic"),()=>run("doctor",{},reply=>modal(t("diagnostic"),
+    text(reply.system),el("pre",{},reply.text))),"plain"),
+    button(t("logs"),()=>run("logs",{},r=>modal(t("logs"),el("pre",{},r.text||t("logEmpty")))),"plain"),
+    button(t("manage"),settings,"plain"));
+  const items = state.interfaces || [];
+  const current = items.find(s=>s.name===selected) || items[0];
+  selected = current?.name || "";
+  main.replaceChildren(box("statusbar",
+    tag(state.moduleReady?t("ready"):t("unchecked"),state.moduleReady?"ok":""),
+    button(t("preflight"),()=>run("preflight",{},()=>show(t("preflightOK"))),"plain",!state.active),
+    muted((state.system || "DSM 7.4 · r1000")+" · SynoWG "+state.version)));
+  if (!state.active) main.append(box("notice",t("stopped")));
+  if (state.lastError) main.append(box("notice error",state.lastError,text(t("repair"))));
+  const add = button(t("add"),()=>editProfile(null),"primary",!state.active);
+  const importer = button(t("import"),importProfile,"importer",!state.active);
+  if (!current) {
+    main.append(box("panel empty",el("h1",{},t("empty")),text(t("emptyHelp")),actions(add,importer)));
+    return;
+  }
+  const list = box("sidebar",row(title(t("tunnels")),muted(String(items.length))));
+  for (const s of items) {
+    const item = button("",()=>{selected=s.name;render();},"tunnel"+(s.name===selected?" chosen":""));
+    item.append(box("tunnel-name",el("strong",{},s.name),el("span",{className:"dot"+(s.up?" ok":"")},s.up?t("up"):t("down"))),
+      muted(s.config?.addresses?.[0]||"—"));
+    list.append(item);
+  }
+  list.append(add,importer);
+  main.append(box("layout",list,profilePanel(current)));
+}
+language.onchange = () => {
+  localStorage.setItem("synowg-language",language.value);
+  document.documentElement.lang = language.value;
+  if (state) render(); else refresh();
+};
+document.addEventListener("visibilitychange",()=>{if (!document.hidden) refresh();});
+setInterval(refresh,5000);
+refresh();

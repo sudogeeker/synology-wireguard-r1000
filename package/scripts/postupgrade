@@ -1,0 +1,3 @@
+#!/bin/sh
+# Compatible SPK updates never replace a privileged executable.
+exit 0

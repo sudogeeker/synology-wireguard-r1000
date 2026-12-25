@@ -1,0 +1,12 @@
+{
+    ".url": {
+        "org.sudogeeker.SynoWG": {
+            "type": "url",
+            "title": "SynoWG",
+            "desc": "WireGuard",
+            "icon": "images/icon_{0}.png",
+            "url": "3rdparty/SynoWG/index.cgi",
+            "allUsers": false
+        }
+    }
+}

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "${SYNOPKG_DSM_ARCH:-r1000}" in
+    r1000|x86_64) ;;
+    *) echo 'SynoWG requires r1000.' >&2; exit 1 ;;
+esac
+[ "$(uname -m)" = x86_64 ]
+grep -Eq '^unique="?synology_r1000_(ds)?723\+"?$' /etc.defaults/synoinfo.conf || {
+    echo 'Requires Synology DS723+ r1000.' >&2
+    exit 1
+}

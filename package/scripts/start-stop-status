@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+umask 077
+state=${SYNOPKG_PKGVAR:-/var/packages/SynoWG/var}/started
+boot=/proc/sys/kernel/random/boot_id
+case "${1:-}" in
+    start)
+        test -x "$SYNOPKG_PKGDEST/ui/index.cgi"
+        test -x "$SYNOPKG_PKGDEST/bin/synowg"
+        tmp=$(mktemp "$state.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        cat "$boot" > "$tmp"
+        mv -f "$tmp" "$state"
+        # This is the low-privilege DSM app. Only the helper can report WireGuard state.
+        ;;
+    stop|killall)
+        if [ -S /run/synowg/local.sock ]; then
+            "$SYNOPKG_PKGDEST/bin/synowg" package-stop
+        fi
+        rm -f "$state"
+        ;;
+    status)
+        [ -f "$state" ] && [ "$(cat "$state")" = "$(cat "$boot")" ] || exit 3
+        ;;
+    prestart|prestop|log) ;;
+    *) exit 1 ;;
+esac
+exit 0

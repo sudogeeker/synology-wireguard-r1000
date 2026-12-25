@@ -1,0 +1,52 @@
+name: Build DSM 7.4 r1000
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r1000-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install native build and namespace test prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends kmod iproute2 iputils-ping iptables shellcheck
+      - name: Verify pinned downloads and signed upstream sources
+        run: make verify-source
+      - name: Build the kernel module and C tools inside the official Synology toolkit
+        run: |
+          sudo make build/out/wireguard.ko
+          sudo chown -R "$(id -u):$(id -g)" build/out
+      - name: Test helper, CLI, CGI and SPK
+        run: |
+          shellcheck scripts/*.sh package/scripts/* tests/*.sh tests/qemu/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
+          make test
+          make package
+      - name: Test real WireGuard peers in isolated namespaces
+        run: make test-linux
+      - name: Check archive digests
+        working-directory: artifacts
+        run: sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SynoWG-r1000-DSM7.4
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14

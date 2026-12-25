@@ -1,0 +1,126 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"html"
+	"io"
+	"mime"
+	"net/http"
+	"net/http/cgi"
+	"os"
+	"strings"
+	"syscall"
+
+	wg "github.com/sudogeeker/synology-wireguard-r1000/internal/synowg"
+	"github.com/sudogeeker/synology-wireguard-r1000/ui"
+)
+
+var version, digest string
+
+func writeJSON(w http.ResponseWriter, r wg.Reply) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if r.Code == "FORBIDDEN" {
+		w.WriteHeader(http.StatusForbidden)
+	}
+	_ = json.NewEncoder(w).Encode(r)
+}
+
+func serveAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("asset")
+	switch name {
+	case "":
+		name = "index.html"
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	case "app.js", "i18n.js":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	case "app.css":
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := ui.Assets.ReadFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	command := strings.ReplaceAll(ui.Authorize, "@DIGEST@", digest)
+	page := strings.NewReplacer("@VERSION@", version, "@DIGEST@", digest,
+		"@AUTHORIZE@", html.EscapeString(command)).Replace(string(data))
+	_, _ = io.WriteString(w, page)
+}
+
+func decode(r *http.Request) (wg.Request, error) {
+	var req wg.Request
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || r.ContentLength <= 0 {
+		return req, errors.New("missing body")
+	}
+	switch kind {
+	case "application/json":
+		if r.ContentLength > 128<<10 {
+			return req, errors.New("request too large")
+		}
+		if err = wg.Decode(io.LimitReader(r.Body, 128<<10), &req); err != nil || req.Update != nil || req.Action == "upgrade" {
+			return req, errors.New("invalid request")
+		}
+	case "application/octet-stream":
+		if r.ContentLength > 16<<20 {
+			return req, errors.New("update too large")
+		}
+		req.Action = "upgrade"
+		req.Update, err = io.ReadAll(io.LimitReader(r.Body, 16<<20))
+		if err != nil || int64(len(req.Update)) != r.ContentLength {
+			return req, errors.New("incomplete update")
+		}
+	default:
+		return req, errors.New("invalid request format")
+	}
+	return req, nil
+}
+
+func handle(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'")
+	s := wg.CGISession()
+	if !wg.AuthenticateCGI(s) {
+		http.Error(w, "DSM administrator session required", 403)
+		return
+	}
+	if r.Method == http.MethodGet {
+		serveAsset(w, r)
+		return
+	}
+	if !s.SameOrigin() {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	req, err := decode(r)
+	if err != nil {
+		http.Error(w, "Invalid request", 400)
+		return
+	}
+	reply, err := wg.Call(req, s)
+	if err != nil {
+		reply = wg.Reply{Code: "INITIALIZE", Version: version, OK: req.Action == "status"}
+		if _, e := os.Stat("/usr/local/libexec/synowg"); e == nil {
+			reply.Code = "HELPER_OFFLINE"
+		}
+		if !reply.OK {
+			reply.Error = "Local administrator helper unavailable"
+		}
+	}
+	writeJSON(w, reply)
+}
+
+func main() {
+	_ = os.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin:/usr/syno/sbin:/usr/syno/bin")
+	_ = syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{})
+	if err := cgi.Serve(http.HandlerFunc(handle)); err != nil {
+		os.Exit(1)
+	}
+}

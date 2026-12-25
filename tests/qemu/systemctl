@@ -1,0 +1,25 @@
+#!/bin/sh
+# Minimal service-manager fixture for the disposable guest, never included in the SPK.
+[ -e /synowg-lab ] || exit 1
+set -eu
+start() {
+    if [ -e /run/helper.pid ] && kill -0 "$(cat /run/helper.pid)" 2>/dev/null; then
+        return
+    fi
+    /usr/local/libexec/synowg/anchor supervise </dev/null >/dev/console 2>&1 &
+    echo $! > /run/helper.pid
+}
+case $1 in
+    daemon-reload) ;;
+    is-active) test -f /run/pkg.active ;;
+    enable)
+        touch /volume/enabled
+        if [ "$2" = --now ];then start;fi
+        ;;
+    start) start ;;
+    disable)
+        rm -f /volume/enabled
+        if [ "$2" = --now ] && [ -e /run/helper.pid ];then kill "$(cat /run/helper.pid)";fi
+        ;;
+    *) exit 2 ;;
+esac

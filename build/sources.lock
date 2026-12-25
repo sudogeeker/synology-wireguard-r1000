@@ -1,0 +1,6 @@
+# SHA256  HTTPS source. Both WireGuard release archives match the signed upstream tags.
+42a846c8e2465f0db194f1ed174efbefea95b154b5b23e6ed292174df3adb7f0  https://global.synologydownload.com/download/ToolChain/toolkit/7.4/base/base_env-7.4.txz
+9f197012ca1329b712d5fed78225b8d65c9d223952879c86eb6d1333f54580e4  https://global.synologydownload.com/download/ToolChain/toolkit/7.4/r1000/ds.r1000-7.4.env.txz
+5728ecb778c529de2e7406ab8cb63981b55ca080d19364801c9e88cf9a5eed4b  https://global.synologydownload.com/download/ToolChain/toolkit/7.4/r1000/ds.r1000-7.4.dev.txz
+7bd8ea9407804faad721a66affab1c9e5f190151420b807a8259bd24db9836d0  https://codeload.github.com/WireGuard/wireguard-linux-compat/tar.gz/refs/tags/v1.0.20220627
+859f8af03702db5e5c43f8ece77f5ebef40a2f4627c3e03997a031d4940ea9bc  https://codeload.github.com/WireGuard/wireguard-tools/tar.gz/refs/tags/v1.0.20260223

@@ -1,0 +1,5 @@
+598a3fd92bdafc34cd81196b2952ad36e910e47a4ecf162f8ce5e8e262598e53 b/busybox/busybox-static_1.37.0-6+b9_amd64.deb
+95ba166bb68a76ca1513196dd59d91e3c33b2096884c6de80406f302b18a030e i/iptables/iptables_1.8.11-2_amd64.deb
+762e4d9c7f86b3fdaefee2baf61ce40073d46d7602651433f2cb7a5eabfb47b4 i/iptables/libip4tc2_1.8.11-2_amd64.deb
+d5ecaad5595dc88d08f317997beb53a4906c45ea79ee14ec89103f72573e3f99 i/iptables/libip6tc2_1.8.11-2_amd64.deb
+4de5aa59faef5e98d6ba9f5f521a915be5641f224f597862f8d29e8319e8db16 i/iptables/libxtables12_1.8.11-2_amd64.deb

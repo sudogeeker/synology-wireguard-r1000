@@ -1,0 +1,13 @@
+SynoWG for Synology DS723+ (r1000)
+Based on runfalk/synology-wireguard, copyright (c) 2019 Andreas Runfalk, MIT.
+See LICENSE for the project license and upstream attributions.
+
+WireGuard Linux compatibility module v1.0.20220627
+WireGuard tools and Linux wg-quick v1.0.20260223
+Copyright (C) Jason A. Donenfeld and the WireGuard contributors.
+The module, wg and wg-quick are distributed under GPL-2.0. See GPL-2.0.
+Source tags, corresponding source archives, patches and build instructions are in
+the matching project release. Individual files retain their upstream notices.
+The Go runtime and standard library are copyright The Go Authors. See GO-LICENSE.
+WireGuard is a registered trademark of Jason A. Donenfeld.
+This community package is maintained independently of Synology and WireGuard.

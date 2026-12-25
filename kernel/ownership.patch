@@ -1,0 +1,41 @@
+--- a/src/main.c
++++ b/src/main.c
+@@ -17,6 +17,11 @@
+ #include <linux/genetlink.h>
+ #include <net/rtnetlink.h>
+ 
++/* Distinguish this load from a later reload by an unrelated service. */
++static char synowg_owner[25];
++module_param_string(synowg_owner, synowg_owner, sizeof(synowg_owner), 0400);
++MODULE_PARM_DESC(synowg_owner, "Boot-local SynoWG loader identifier");
++
+ static int __init wg_mod_init(void)
+ {
+ 	int ret;
+--- a/src/device.c
++++ b/src/device.c
+@@ -260,6 +260,7 @@
+ 
+ 	pr_debug("%s: Interface destroyed\n", dev->name);
+ 	free_netdev(dev);
++	module_put(THIS_MODULE);
+ }
+ 
+ static const struct device_type device_type = { .name = KBUILD_MODNAME };
+@@ -366,9 +367,16 @@
+ 	if (ret < 0)
+ 		goto err_free_handshake_queue;
+ 
++	/* Protect all devices, including those in other network namespaces. */
++	if (!try_module_get(THIS_MODULE)) {
++		ret = -ENODEV;
++		goto err_uninit_ratelimiter;
++	}
+ 	ret = register_netdevice(dev);
+-	if (ret < 0)
++	if (ret < 0) {
++		module_put(THIS_MODULE);
+ 		goto err_uninit_ratelimiter;
++	}
+ 
+ 	list_add(&wg->device_list, &device_list);

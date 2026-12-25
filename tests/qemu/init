@@ -1,0 +1,37 @@
+#!/bin/sh
+[ "$$" = 1 ] && [ -e /synowg-lab ] || exit 1
+phase=${phase:-native}
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+/usr/bin/busybox --install -s
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs tmpfs /tmp
+ln -sf /proc/self/fd /dev/fd
+ln -sf /proc/self/fd/0 /dev/stdin
+ln -sf /proc/self/fd/1 /dev/stdout
+ln -sf /proc/self/fd/2 /dev/stderr
+umask 077
+cat /seed > /dev/urandom
+rm -f /seed
+echo 1 > /proc/sys/kernel/random/syno_gen_entropy
+echo "SYNOWG TEST kernel $(uname -r) $(uname -m), phase=$phase"
+sha256sum /lib/modules/wireguard.ko
+ls /sys/block
+if [ "$phase" = native ]; then
+    /usr/bin/bash -e /peer.sh
+else
+    /usr/bin/bash -e /lifecycle.sh "$phase"
+fi
+rc=$?
+if [ "$rc" = 0 ]; then
+    echo "SYNOWG TEST $phase PASS"
+else
+    echo "SYNOWG TEST $phase FAIL $rc"
+fi
+sync
+umount /usr/local /etc/systemd/system /var/packages /volume 2>/dev/null
+poweroff -f
+sleep 2
+reboot -f

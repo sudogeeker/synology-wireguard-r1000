@@ -1,0 +1,3 @@
+#!/bin/sh
+# DSM owns the application files. Administrator authorization is a separate operation.
+exit 0
