@@ -40,9 +40,9 @@ def lifecycle(tmp, spk, payload):
     env = dict(PATH="/usr/bin:/bin", SYNOPKG_PKGDEST=str(tmp / "app"),
                SYNOPKG_PKGVAR=str(tmp / "var"), SYNOPKG_PKGVER=VERSION)
     (tmp / "var").mkdir()
-    for exe in ("ui/index.cgi", "bin/synowg"):
+    for exe in ("ui/index.cgi", "bin/synowg", "bin/synowg-app-priv"):
         dest = tmp / "app" / exe
-        dest.parent.mkdir(parents=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(payload[exe][0])
         dest.chmod(payload[exe][1])
     for name in ("preinst", "postinst", "preupgrade", "postupgrade", "preuninst",
@@ -98,7 +98,8 @@ def check(tmp):
         icon = payload["ui/" + config["icon"].format(size)][0]
         assert icon[:8] == b"\x89PNG\r\n\x1a\n"
         assert int.from_bytes(icon[16:20], "big") == int.from_bytes(icon[20:24], "big") == size
-    for prefix in ("bin/synowg", "bin/wg", "bin/wg-quick", "lib/modules/wireguard.ko", "ui/index.cgi"):
+    assert metadata["dsmappname"].encode() in payload["bin/synowg-app-priv"][0]
+    for prefix in ("bin/synowg", "bin/synowg-app-priv", "bin/wg", "bin/wg-quick", "lib/modules/wireguard.ko", "ui/index.cgi"):
         binary, mode = payload[prefix]
         assert mode == (0o644 if prefix.endswith(".ko") else 0o755)
         assert binary == (ROOT / "build/out" / Path(prefix).name).read_bytes()

@@ -22,6 +22,10 @@ ls /sys/block
 if [ "$phase" = native ]; then
     /usr/bin/bash -e /peer.sh
 else
+    /usr/bin/bash -e /base.sh "$phase" || poweroff -f
+    if [ -e /lab-init ]; then
+        exec /usr/bin/bash /lab-init "$phase"
+    fi
     /usr/bin/bash -e /lifecycle.sh "$phase"
 fi
 rc=$?

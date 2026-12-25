@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"slices"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,7 +62,7 @@ func (s *Session) env() ([]string, error) {
 		strings.ContainsAny(s.Cookie+s.Agent+s.Host, "\r\n\x00") {
 		return nil, errors.New("invalid DSM request")
 	}
-	if _, err := netip.ParseAddr(s.Remote); err != nil {
+	if ip, err := netip.ParseAddr(s.Remote); err != nil || ip.Zone() != "" {
 		return nil, errors.New("invalid remote address")
 	}
 	if _, err := netip.ParseAddr(s.Server); err != nil {
@@ -83,18 +83,7 @@ func (s *Session) env() ([]string, error) {
 	}, nil
 }
 
-func adminGroup(groups, groupFile string) bool {
-	ids := strings.Fields(groups)
-	for _, line := range strings.Split(groupFile, "\n") {
-		f := strings.Split(line, ":")
-		if len(f) == 4 && f[0] == "administrators" && f[2] != "" && slices.Contains(ids, f[2]) {
-			return true
-		}
-	}
-	return false
-}
-
-func authenticate(s *Session, cred *syscall.Credential) (string, error) {
+func authenticate(s *Session, cred *syscall.Credential, bin string) (string, error) {
 	deny := errors.New("DSM administrator session required")
 	env, err := s.env()
 	if err != nil {
@@ -112,8 +101,13 @@ func authenticate(s *Session, cred *syscall.Credential) (string, error) {
 	if err != nil || user == "" || len(user) > 256 || strings.HasPrefix(user, "-") || strings.ContainsAny(user, "\x00\r\n") {
 		return "", deny
 	}
-	groups, err := commands("")(nil, "id", "-G", user)
-	if err != nil || !adminGroup(groups, readValue("/etc/group")) {
+	// The SDK checker resolves the administrator group and this application's
+	// effective DSM ACL. The helper uses its own root-controlled executable.
+	remote, _ := netip.ParseAddr(s.Remote)
+	privilege := exec.CommandContext(ctx, filepath.Join(bin, "synowg-app-priv"), user, remote.Unmap().String())
+	privilege.Env = []string{"PATH=" + systemPath, "LC_ALL=C"}
+	privilege.SysProcAttr = check.SysProcAttr
+	if err = privilege.Run(); err != nil {
 		return "", deny
 	}
 	return user, nil
@@ -121,10 +115,11 @@ func authenticate(s *Session, cred *syscall.Credential) (string, error) {
 
 // A package CGI checks DSM access even when the administrator has not installed the helper yet.
 func AuthenticateCGI(s *Session) bool {
-	if os.Geteuid() == 0 {
+	path, err := os.Executable()
+	if err != nil || os.Geteuid() == 0 {
 		return false
 	}
-	_, err := authenticate(s, nil)
+	_, err = authenticate(s, nil, filepath.Join(filepath.Dir(path), "..", "bin"))
 	return err == nil
 }
 

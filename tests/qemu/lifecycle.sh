@@ -19,37 +19,6 @@ admin=/usr/local/bin/synowg
 app=$pkg/target
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
-mkdir -p /etc.defaults /etc/systemd/system /var/packages /var/run /home /srv
-mount -t ext4 /dev/sata1 /volume
-mkdir -p /volume/{local,system,packages}
-mount --bind /volume/local /usr/local
-mount --bind /volume/system /etc/systemd/system
-mount --bind /volume/packages /var/packages
-cat > /etc/passwd <<'EOF'
-root:x:0:0:root:/root:/bin/sh
-http:x:102:102:HTTP:/:/bin/sh
-SynoWG:x:103:103:Package:/:/bin/sh
-labadmin:x:110:110:Admin:/:/bin/sh
-labuser:x:111:111:User:/:/bin/sh
-EOF
-cat > /etc/group <<'EOF'
-root:x:0:
-administrators:x:101:labadmin
-http:x:102:
-SynoWG:x:103:
-users:x:110:labadmin,labuser
-EOF
-echo 'unique="synology_r1000_723+"' > /etc.defaults/synoinfo.conf
-cat > /etc.defaults/VERSION <<'EOF'
-productversion="7.4.1"
-buildnumber="90080"
-smallfixnumber="2"
-EOF
-echo "SynoWG lab service" > /srv/index.html
-if [[ $phase != delay ]];then
-    echo "198.18.0.2 server.test" > /etc/hosts
-fi
-chmod 755 /usr/local /etc/systemd/system /var/packages /var /usr /etc /usr/bin /srv
 export SYNOPKG_PKGDEST=$app SYNOPKG_PKGVAR=$pkg/var SYNOPKG_DSM_ARCH=r1000
 export SYNOPKG_PKGVER=1.0.0-0001 SYNOPKG_PKG_STATUS=START
 export REQUEST_METHOD=POST SERVER_PROTOCOL=HTTP/1.1 HTTP_HOST=nas.test:5001 HTTPS=on
@@ -91,6 +60,7 @@ wait_for() {
 }
 assert_absent() {
     [[ ! -e /usr/local/libexec/synowg && ! -e /etc/systemd/system/synowg-helper.service ]]
+    [[ ! -L /etc/systemd/system/multi-user.target.wants/synowg-helper.service ]]
     [[ ! -L /usr/local/bin/synowg && ! -S /run/synowg/local.sock && ! -e /volume/enabled ]]
 }
 if [[ $phase == removed ]];then
@@ -108,6 +78,14 @@ if [[ $phase == install ]];then
     package start-stop-status start
     package start-stop-status status
     touch /run/pkg.active
+    mv /etc/synoappprivilege.db /run/rules.db
+    rpc '{"action":"status"}'
+    expect 'Status: 403'
+    cp /acl-empty.db /etc/synoappprivilege.db
+    rpc '{"action":"status"}'
+    expect '"code":"INITIALIZE"'
+    mv /run/rules.db /etc/synoappprivilege.db
+    echo 'SYNOWG TEST missing application policy database denied, administrator-only default verified'
     rpc '{"action":"status"}'
     expect '"code":"INITIALIZE"'
     rpc '{"action":"up","name":"wg0"}'
@@ -157,6 +135,8 @@ if [[ $phase == disabled || $phase == revoke ]];then
     ip -n other link add shared0 type wireguard
     test "$(cat /sys/module/wireguard/refcnt)" -gt 0
     if package preuninst;then exit 1;fi
+    # Simulate a service manager leaving the enable symlink behind on disable.
+    touch /run/leave-wants
     if $browser;then
         browser_page revoke
     else
@@ -185,8 +165,20 @@ if [[ $phase == delay ]];then
     echo 'SYNOWG TEST deferred DNS resolution, incomplete interface removed and retry scheduled'
 fi
 if [[ $phase == install ]];then
+    HTTP_COOKIE='' rpc '{"action":"status"}'
+    expect 'Status: 403'
     HTTP_COOKIE=id=test-user rpc '{"action":"status"}'
     expect 'Status: 403'
+    HTTP_COOKIE=id=test-denied rpc '{"action":"status"}'
+    expect 'Status: 403'
+    REMOTE_ADDR=198.51.100.8 rpc '{"action":"status"}'
+    expect 'Status: 403'
+    check=/usr/local/libexec/synowg/current/synowg-app-priv
+    mv "$check" "$check.saved"
+    rpc '{"action":"status"}'
+    expect 'Status: 403'
+    mv "$check.saved" "$check"
+    echo 'SYNOWG TEST DSM SDK rejected denied administrator and address, helper independently enforced access'
     HTTP_COOKIE=id=expired rpc '{"action":"status"}'
     expect 'Status: 403'
     HTTP_ORIGIN=https://another.test rpc '{"action":"status"}'
@@ -218,10 +210,12 @@ if [[ $phase == install ]];then
     umask 077
     wg genkey > /volume/server.key
     wg pubkey < /volume/server.key > /volume/server.pub
+    wg genkey > /volume/remote.key
+    wg pubkey < /volume/remote.key > /volume/remote.pub
     umask 022
 fi
 if [[ $phase == install ]] && ! $browser;then
-    call "{\"action\":\"edit\",\"name\":\"wg0\",\"target\":\"10.77.0.1\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32\\nPersistentKeepalive = 25\\nEndpoint = server.test:51820\\n\"}"
+    call "{\"action\":\"edit\",\"name\":\"wg0\",\"target\":\"10.77.0.1\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32, 10.77.0.3/32\\nPersistentKeepalive = 25\\nEndpoint = server.test:51820\\n\"}"
     rpc '{"action":"enable","name":"wg0"}'
     expect '"ok":false'
 elif [[ $phase != install ]];then
@@ -262,6 +256,34 @@ peer wg show wgserver latest-handshakes | awk '$2>0 {ok=1}END{exit !ok}'
 peer wg show wgserver transfer | awk '$2>0 && $3>0 {print "SYNOWG TEST peer RX", $2, "TX", $3;ok=1} END{exit !ok}'
 ip route show default | grep 'via 198.18.0.2 dev eth0'
 echo "SYNOWG TEST peer handshake, bidirectional data and NAS lab HTTP service OK"
+if [[ $phase == install || $phase == boot1 || $phase == boot2 ]];then
+    # The independent client's only WG peer is the hub. Only the hub forwards.
+    original_forward=$(cat /proc/sys/net/ipv4/ip_forward)
+    ip netns add remote
+    remote() { ip netns exec remote "$@"; }
+    peer ip link add transit type veth peer name uplink
+    peer ip link set uplink netns remote
+    peer ip addr add 198.18.1.1/30 dev transit
+    peer ip link set transit up
+    peer wg set wgserver peer "$(cat /volume/remote.pub)" allowed-ips 10.77.0.3/32
+    peer ip route add 10.77.0.3/32 dev wgserver
+    peer sysctl -w net.ipv4.ip_forward=1
+    remote ip link set lo up
+    remote ip addr add 198.18.1.2/30 dev uplink
+    remote ip link set uplink up
+    remote ip link add wgclient type wireguard
+    remote ip addr add 10.77.0.3/32 dev wgclient
+    remote wg set wgclient private-key /volume/remote.key peer "$(cat /volume/server.pub)" \
+        allowed-ips 10.77.0.1/32,10.77.0.2/32 endpoint 198.18.1.1:51820 persistent-keepalive 25
+    remote ip link set wgclient up
+    remote ip route add 10.77.0.2/32 dev wgclient
+    remote ping -c 2 -W 4 10.77.0.2
+    remote wget -q -T 6 -O - http://10.77.0.2:8181/ | grep 'SynoWG lab service'
+    ping -c 1 -W 4 10.77.0.3
+    remote wg show wgclient latest-handshakes | awk '$2>0 {ok=1} END{exit !ok}'
+    remote wg show wgclient transfer | awk '$2>0 && $3>0 {print "SYNOWG TEST client via hub RX", $2, "TX", $3;ok=1} END{exit !ok}'
+    test "$original_forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
+fi
 if [[ $phase == delay ]];then
     index=$(cat /sys/class/net/wg0/ifindex)
     peer ip link set wan down

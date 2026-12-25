@@ -26,6 +26,7 @@ var releaseKey []byte
 const (
 	unitName    = "synowg-helper.service"
 	unitPath    = "/etc/systemd/system/" + unitName
+	unitLink    = "/etc/systemd/system/multi-user.target.wants/" + unitName
 	cliPath     = "/usr/local/bin/synowg"
 	statePath   = installDir + "/versions.json"
 	anchor      = installDir + "/anchor"
@@ -132,6 +133,29 @@ func rootDirectory(path string) error {
 	return nil
 }
 
+// Lock the root-owned parent, which survives a revoke and a subsequent authorization.
+// Unlinking a lock file during removal would allow two different inodes to be locked.
+func lockInstallation() (*os.File, error) {
+	parent := filepath.Dir(installDir)
+	if err := rootDirectory(parent); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(parent)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, errors.New("another helper installation or transition is in progress")
+	}
+	return f, nil
+}
+
+func trustedFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Sys().(*syscall.Stat_t).Uid == 0 && info.Mode().Perm()&0022 == 0
+}
+
 func verifiedSelf() error {
 	info, err := os.Stat("/proc/self/exe")
 	if err != nil || os.Geteuid() != 0 || !info.Mode().IsRegular() ||
@@ -146,8 +170,10 @@ func (i Installation) ko() []byte {
 	return data
 }
 
+var nativeFiles = []string{"wg", "wg-quick", "wireguard.ko", "synowg-app-priv"}
+
 func (i Installation) expand(dir string) error {
-	for _, name := range []string{"wg", "wg-quick", "wireguard.ko"} {
+	for _, name := range nativeFiles {
 		raw, err := i.Assets.ReadFile("out/" + name)
 		if err != nil {
 			return err
@@ -160,18 +186,24 @@ func (i Installation) expand(dir string) error {
 			return err
 		}
 	}
-	return nil
+	// The DSM ACL check runs with the caller's unprivileged credentials.
+	return os.Chmod(dir, 0755)
 }
 
 func (i Installation) verify(dir string) error {
-	for _, name := range []string{"wg", "wg-quick", "wireguard.ko"} {
+	if err := rootDirectory(dir); err != nil {
+		return err
+	}
+	if !trustedFile(dir+"/synowg") || !trustedFile(anchor) {
+		return errors.New("invalid privileged executable")
+	}
+	for _, name := range nativeFiles {
 		expected, err := i.Assets.ReadFile("out/" + name)
 		if err != nil {
 			return err
 		}
 		path := filepath.Join(dir, name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+		if !trustedFile(path) {
 			return fmt.Errorf("invalid privileged file: %s", name)
 		}
 		raw, err := os.ReadFile(path)
@@ -206,7 +238,11 @@ func exists(path string) bool {
 
 // Installed also detects a partial installation when the local helper cannot answer.
 func Installed() bool {
-	return exists(installDir) || exists(cliPath) || exists(unitPath) || exists(controlPath)
+	return exists(installDir) || exists(cliPath) || exists(unitPath) || exists(unitLink) || exists(runtimeDir)
+}
+
+func Revoked(purge bool) bool {
+	return !Installed() && (!purge || !exists(dataDir))
 }
 
 func runtimeStorage() (*store, error) {
@@ -226,15 +262,12 @@ func (i Installation) Authorize() (err error) {
 	if releaseNumber(i.Version) < 0 {
 		return errors.New("invalid bootstrap version")
 	}
-	lock, err := os.OpenFile("/run/synowg-install.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := lockInstallation()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	for _, dir := range []string{filepath.Dir(installDir), filepath.Dir(cliPath), filepath.Dir(unitPath)} {
+	for _, dir := range []string{filepath.Dir(cliPath), filepath.Dir(unitPath), filepath.Dir(unitLink)} {
 		if err = rootDirectory(dir); err != nil {
 			return err
 		}
@@ -244,8 +277,8 @@ func (i Installation) Authorize() (err error) {
 			return err
 		}
 		r, e := readReleases()
-		link, _ := os.Readlink(cliPath)
-		if e != nil || r.Active != i.Version || link != current+"/synowg" || readValue(unitPath) != strings.TrimSpace(unit) {
+		link, _ := os.Readlink(current)
+		if e != nil || r.Pending != "" || r.Active != i.Version || link != r.Active || verifyRemoval() != nil {
 			return errors.New("another installation exists, use a signed update or revoke it first")
 		}
 		if err = i.verify(installDir + "/" + r.Active); err != nil {
@@ -256,9 +289,9 @@ func (i Installation) Authorize() (err error) {
 		if e != nil || readErr != nil || !bytes.Equal(self, installed) {
 			return errors.New("installed helper differs from this bootstrap, use a signed upgrade")
 		}
-		return systemctl("enable", "--now", unitName)
+		return i.enableService()
 	}
-	if exists(cliPath) || exists(unitPath) {
+	if exists(cliPath) || exists(unitPath) || exists(unitLink) || exists(runtimeDir) {
 		return errors.New("CLI or service path already in use")
 	}
 	if !exists("/var/packages/SynoWG/target") {
@@ -276,9 +309,7 @@ func (i Installation) Authorize() (err error) {
 			return
 		}
 		if wroteUnit {
-			_ = systemctl("disable", "--now", unitName)
-			_ = removeFile(unitPath)
-			_ = systemctl("daemon-reload")
+			err = errors.Join(err, systemctl("disable", "--now", unitName), removeUnitLink(), removeFile(unitPath), systemctl("daemon-reload"))
 		}
 		if linked {
 			_ = removeFile(cliPath)
@@ -295,6 +326,9 @@ func (i Installation) Authorize() (err error) {
 		_ = os.RemoveAll(installDir)
 	}()
 	dir := installDir + "/" + i.Version
+	if err = os.Chmod(installDir, 0755); err != nil {
+		return err
+	}
 	if err = os.Mkdir(dir, 0755); err != nil {
 		return err
 	}
@@ -339,11 +373,18 @@ func (i Installation) Authorize() (err error) {
 	if err = systemctl("daemon-reload"); err != nil {
 		return err
 	}
-	if err = systemctl("enable", "--now", unitName); err != nil {
+	return i.enableService()
+}
+
+func (i Installation) enableService() error {
+	if err := systemctl("enable", "--now", unitName); err != nil {
 		return err
 	}
+	if !exists(unitLink) || verifyUnitLink() != nil {
+		return errors.New("systemd did not create the expected startup link")
+	}
 	for attempt := 0; attempt < 25; attempt++ {
-		if reply, e := Call(Request{Action: "status"}, nil); e == nil && reply.Installed && reply.Version == i.Version {
+		if reply, e := Call(Request{Action: "status"}, nil); e == nil && reply.OK && reply.Installed && reply.Version == i.Version {
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -381,6 +422,11 @@ func verifyUpdate(data, trust, ko []byte, highest string) (string, []byte, error
 }
 
 func (i Installation) stageUpdate(req Request) error {
+	lock, err := lockInstallation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	r, err := readReleases()
 	if err != nil {
 		return err
@@ -443,30 +489,77 @@ func (i Installation) Stage(version string) error {
 	return i.verify(dir)
 }
 
-func verifyRemoval() error {
-	link, err := os.Readlink(cliPath)
-	if err != nil || link != current+"/synowg" || readValue(unitPath) != strings.TrimSpace(unit) {
-		return errors.New("unexpected root service or CLI path")
+func verifyUnitLink() error {
+	target, err := os.Readlink(unitLink)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(unitLink), target)
+	}
+	if err != nil || filepath.Clean(target) != unitPath {
+		return errors.New("unexpected systemd startup link")
 	}
 	return nil
 }
 
-func revoke(purge bool) error {
+func removeUnitLink() error {
+	if err := verifyUnitLink(); err != nil {
+		return err
+	}
+	return removeFile(unitLink)
+}
+
+func verifyRemoval() error {
+	link, err := os.Readlink(cliPath)
+	if err != nil || link != current+"/synowg" || !trustedFile(unitPath) || readValue(unitPath) != strings.TrimSpace(unit) {
+		return errors.New("unexpected root service or CLI path")
+	}
+	return verifyUnitLink()
+}
+
+func revoke(purge bool) (err error) {
+	lock, err := lockInstallation()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if err := verifyRemoval(); err != nil {
 		return err
 	}
+	enabled := exists(unitLink)
 	if err := systemctl("disable", unitName); err != nil {
 		return err
 	}
-	if err := removeFile(unitPath); err != nil {
+	// A failed service-manager transaction must leave a usable path to retry.
+	removed := false
+	defer func() {
+		if err == nil || removed {
+			return
+		}
+		if !exists(cliPath) {
+			err = errors.Join(err, os.Symlink(current+"/synowg", cliPath))
+		}
+		if !exists(unitPath) {
+			err = errors.Join(err, atomicFile(unitPath, []byte(unit), 0644), systemctl("daemon-reload"))
+		}
+		if enabled && !exists(unitLink) {
+			err = errors.Join(err, systemctl("enable", unitName))
+		}
+	}()
+	if err = removeUnitLink(); err != nil {
 		return err
 	}
-	if err := systemctl("daemon-reload"); err != nil {
+	if err = removeFile(unitPath); err != nil {
 		return err
 	}
-	if err := removeFile(cliPath); err != nil {
+	if err = systemctl("daemon-reload"); err != nil {
 		return err
 	}
+	if err = removeFile(cliPath); err != nil {
+		return err
+	}
+	removed = true
 	if purge {
 		if err := os.RemoveAll(dataDir); err != nil {
 			return err
@@ -475,6 +568,11 @@ func revoke(purge bool) error {
 	if err := os.RemoveAll(runtimeDir); err != nil {
 		return err
 	}
-	_ = removeFile("/run/synowg-install.lock")
-	return os.RemoveAll(installDir)
+	if err = os.RemoveAll(installDir); err != nil {
+		return err
+	}
+	if Installed() {
+		return errors.New("helper removal incomplete")
+	}
+	return nil
 }

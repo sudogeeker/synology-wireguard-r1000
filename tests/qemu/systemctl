@@ -2,6 +2,8 @@
 # Minimal service-manager fixture for the disposable guest, never included in the SPK.
 [ -e /synowg-lab ] || exit 1
 set -eu
+unit=/etc/systemd/system/synowg-helper.service
+wants=/etc/systemd/system/multi-user.target.wants/synowg-helper.service
 start() {
     if [ -e /run/helper.pid ] && kill -0 "$(cat /run/helper.pid)" 2>/dev/null; then
         return
@@ -14,11 +16,13 @@ case $1 in
     is-active) test -f /run/pkg.active ;;
     enable)
         touch /volume/enabled
+        if [ ! -L "$wants" ];then ln -s "$unit" "$wants";fi
         if [ "$2" = --now ];then start;fi
         ;;
     start) start ;;
     disable)
         rm -f /volume/enabled
+        if [ ! -e /run/leave-wants ];then rm -f "$wants";fi
         if [ "$2" = --now ] && [ -e /run/helper.pid ];then kill "$(cat /run/helper.pid)";fi
         ;;
     *) exit 2 ;;

@@ -208,7 +208,7 @@ func waitTransition(req wg.Request, r wg.Reply) error {
 	for time.Now().Before(until) {
 		time.Sleep(300 * time.Millisecond)
 		if req.Action == "revoke" {
-			if !wg.Installed() {
+			if wg.Revoked(req.Confirm == "PURGE") {
 				return nil
 			}
 			continue
@@ -251,7 +251,10 @@ func client(args []string) error {
 	}
 	reply, err := wg.Call(req, nil)
 	if err != nil {
-		return fmt.Errorf("local helper unavailable: %w", err)
+		if req.Action != "revoke" || os.Geteuid() != 0 || !wg.Revoked(req.Confirm == "PURGE") {
+			return fmt.Errorf("local helper unavailable: %w", err)
+		}
+		reply.OK = true
 	}
 	if reply.OK && (req.Action == "revoke" || req.Action == "upgrade" || req.Action == "helper-rollback") {
 		if err = waitTransition(req, reply); err != nil {

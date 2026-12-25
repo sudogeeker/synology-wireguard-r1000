@@ -29,7 +29,7 @@ def fixture(work, guest):
     out = work / "build/out"
     out.mkdir(parents=True)
     shutil.copy(ROOT / "build/embed.go", work / "build")
-    for name in ("wireguard.ko", "wg", "wg-quick"):
+    for name in ("wireguard.ko", "wg", "wg-quick", "synowg-app-priv"):
         shutil.copy(ROOT / "build/out" / name, out)
     key = work / "guest.key"
     trust = work / "internal/synowg/release.pub"

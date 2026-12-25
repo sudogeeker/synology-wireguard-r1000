@@ -18,6 +18,7 @@ let loading = false;
 let expired = false;
 let timeout;
 let transition;
+let transitionUntil;
 
 function t(key) {
   return messages[key]?.[language.selectedIndex] || key;
@@ -113,6 +114,9 @@ async function refresh() {
         transition = null;
       } else if (next.failedRelease === transition) {
         transition = null;
+      } else if (performance.now() >= transitionUntil) {
+        transition = null;
+        show(t("transitionFailed"));
       }
     }
     render();
@@ -140,6 +144,7 @@ async function run(action, values = {}, success) {
       dialog.close();
       if (["upgrade", "helper-rollback", "revoke"].includes(action)) {
         transition = action === "revoke" ? action : result.id;
+        transitionUntil = performance.now()+60000;
         show(t("accepted"));
       } else show(t("done"));
     }
@@ -319,7 +324,7 @@ function bytes(n) {
 }
 function handshake(peer) {
   if (!peer || !peer.handshake) return t("never");
-  const age = Math.floor(Date.now()/1000)-peer.handshake;
+  const age = state.now-peer.handshake;
   return peer.state==="recent" && age>=0 ? age+" "+t("seconds") : t("stale");
 }
 function metrics(s) {
@@ -379,7 +384,7 @@ function profilePanel(s) {
   const cards = box("stack");
   if (s.error) cards.append(box("notice error",s.error,s.retry?text(t("retry")+" "+stamp(s.retry)):null));
   if (pending) {
-    const left = Math.max(0,s.pending-Math.floor(Date.now()/1000));
+    const left = Math.max(0,s.pending-state.now);
     cards.append(box("notice",t("pending")+" "+left,
       actions(button(t("confirm"),()=>run("confirm",{name}),"primary",service!=="reachable"),
         button(t("cancel"),()=>run("cancel",{name})))));
@@ -400,6 +405,10 @@ function profilePanel(s) {
 
 function render() {
   menu.replaceChildren();
+  if (transition) {
+    main.replaceChildren(box("panel stack",text(t("accepted")),actions(button(t("check"),refresh))));
+    return;
+  }
   if (!state.installed) return setup();
   menu.append(button(t("diagnostic"),()=>run("doctor",{},reply=>modal(t("diagnostic"),
     text(reply.system),el("pre",{},reply.text))),"plain"),
@@ -432,6 +441,8 @@ function render() {
   main.append(box("layout",list,profilePanel(current)));
 }
 language.onchange = () => {
+  notice.hidden = true;
+  notice.replaceChildren();
   localStorage.setItem("synowg-language",language.value);
   document.documentElement.lang = language.value;
   if (state) render(); else refresh();

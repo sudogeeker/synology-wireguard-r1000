@@ -32,6 +32,7 @@ sha256sum "$config" > /run/profile.sha256
 for account in SynoWG http;do
     for item in /usr/local/libexec/synowg /usr/local/libexec/synowg/current/synowg \
             /usr/local/libexec/synowg/current/wg /usr/local/libexec/synowg/current/wireguard.ko \
+            /usr/local/libexec/synowg/current/synowg-app-priv \
             /etc/systemd/system/synowg-helper.service "$config";do
         must_fail su -s /bin/sh "$account" -c "test -w $item"
     done
@@ -73,8 +74,13 @@ must_fail "$admin" upgrade /updates/verified.swu
 grep -q 'outdated' /run/error
 sha256sum -c /run/profile.sha256
 echo 'SYNOWG TEST signed compatible update, explicit rollback and replay protection'
+link=/etc/systemd/system/multi-user.target.wants/synowg-helper.service
+ln -sfn /etc/systemd/system/another.service "$link"
+must_fail "$admin" revoke
+[[ $(readlink "$link") == /etc/systemd/system/another.service ]]
+ln -sfn ../synowg-helper.service "$link"
 "$admin" revoke
 sha256sum -c /run/profile.sha256
 [[ ! -e /etc/systemd/system/synowg-helper.service && ! -e /sys/module/wireguard ]]
-[[ ! -S /run/synowg/local.sock && ! -L $admin ]]
+[[ ! -S /run/synowg/local.sock && ! -L $admin && ! -L $link ]]
 echo 'SYNOWG TEST ordinary revocation retained encrypted keys, unloaded unshared owned module'

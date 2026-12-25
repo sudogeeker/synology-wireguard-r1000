@@ -36,6 +36,7 @@ def archive(entries, mode):
 def make_spk(version):
     files = {
         "bin/synowg": (OUT / "synowg", 0o755),
+        "bin/synowg-app-priv": (OUT / "synowg-app-priv", 0o755),
         "bin/wg": (OUT / "wg", 0o755),
         "bin/wg-quick": (OUT / "wg-quick", 0o755),
         "lib/modules/wireguard.ko": (OUT / "wireguard.ko", 0o644),

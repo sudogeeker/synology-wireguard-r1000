@@ -143,6 +143,9 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		if pkgOK && uid == pkg && (req.Action == "package-stop" || req.Action == "package-start") && in.Session == nil {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			if s.closing {
+				return Reply{Error: "helper restarting"}, 0
+			}
 			s.stopped = req.Action == "package-stop"
 			if !s.stopped {
 				return Reply{OK: true}, 0
@@ -158,7 +161,7 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 			return denied, 0
 		}
 		var err error
-		user, err = authenticate(in.Session, &syscall.Credential{Uid: uid, Gid: cred.Gid})
+		user, err = authenticate(in.Session, &syscall.Credential{Uid: uid, Gid: cred.Gid}, s.m.bin)
 		if err != nil {
 			return denied, 0
 		}
@@ -311,6 +314,8 @@ func (i Installation) Serve() (int, error) {
 		if err = m.checked(); err != nil {
 			return 1, err
 		}
+	} else if state.Active != i.Version {
+		return 1, errors.New("inactive helper version")
 	}
 	s := &server{inst: i, m: m, active: packageActive, approvals: map[string]approval{}, exit: make(chan int, 1)}
 	if err = removeFile(controlPath); err != nil {
@@ -329,6 +334,14 @@ func (i Installation) Serve() (int, error) {
 		return 1, err
 	}
 	_ = ready.Close()
+	// A worker cannot accept requests until the supervisor has durably switched
+	// the active version. Clients must never observe an uncommitted update.
+	commit := os.NewFile(4, "activation")
+	line, err := bufio.NewReader(commit).ReadString('\n')
+	_ = commit.Close()
+	if err != nil || line != "commit\n" {
+		return 1, errors.New("helper activation not committed")
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	ticker := time.NewTicker(5 * time.Second)
@@ -360,18 +373,29 @@ func superviseOnce(r *releases) (int, error) {
 	if r.Pending != "" {
 		version = r.Pending
 	}
+	dir := installDir + "/" + version
+	if err := rootDirectory(dir); err != nil || !trustedFile(dir+"/synowg") {
+		return 1, errors.New("untrusted worker executable")
+	}
+	activation, commit, err := os.Pipe()
+	if err != nil {
+		return 1, err
+	}
+	defer activation.Close()
+	defer commit.Close()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return 1, err
 	}
 	defer reader.Close()
-	child := exec.Command(installDir+"/"+version+"/synowg", "serve")
+	child := exec.Command(dir+"/synowg", "serve")
 	child.Env = []string{"PATH=" + systemPath}
-	child.ExtraFiles = []*os.File{writer}
+	child.ExtraFiles = []*os.File{writer, activation}
 	child.Stderr = os.Stderr
 	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	err = child.Start()
 	_ = writer.Close()
+	_ = activation.Close()
 	if err != nil {
 		return 1, err
 	}
@@ -382,8 +406,8 @@ func superviseOnce(r *releases) (int, error) {
 		_ = child.Wait()
 		return 1, errors.New("helper startup check failed")
 	}
+	next := *r
 	if r.Pending != "" {
-		next := *r
 		next.Active, next.Previous, next.Pending = version, r.Active, ""
 		next.Failed = ""
 		if releaseNumber(version) > releaseNumber(r.Highest) {
@@ -397,8 +421,13 @@ func superviseOnce(r *releases) (int, error) {
 			_ = child.Wait()
 			return 1, err
 		}
-		*r = next
 	}
+	if _, err = commit.WriteString("commit\n"); err != nil {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+		return 1, err
+	}
+	*r = next
 	err = child.Wait()
 	if child.ProcessState == nil {
 		return 1, err

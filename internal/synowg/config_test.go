@@ -209,10 +209,6 @@ func TestEncryptedStorage(t *testing.T) {
 }
 
 func TestDSMAccess(t *testing.T) {
-	group := "administrators:x:101:alice\nusers:x:100:bob"
-	if !adminGroup("100 101", group) || adminGroup("100 1101", group) || adminGroup("101", "") {
-		t.Fatal("bad group check")
-	}
 	session := &Session{Method: "POST", Header: "1", Host: "nas.test:5001", Origin: "https://nas.test:5001", HTTPS: true}
 	if !session.SameOrigin() {
 		t.Fatal("valid same-origin request denied")

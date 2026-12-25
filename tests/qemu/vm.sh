@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test inputs stay in build/work. No virtual NIC, host mount, host block device or management port.
+# Test inputs stay in build/work. Only the interop guest gets a NIC, inside a private network namespace.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 vm=$PWD/build/work/vm
@@ -8,21 +8,30 @@ rd=$vm/root
 sdk=$PWD/build/sdk
 phase=${1:-native}
 case "$phase" in
-    native|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|trial|gui|gui2|guirevoke) ;;
+    native|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|trial|gui|gui2|guirevoke|interop) ;;
     *) exit 2 ;;
 esac
 exec 9>"$vm/guest.lock"
 flock -n 9 || { echo 'The test disk is already in use' >&2; exit 1; }
 rm -rf "$rd"
 mkdir -p "$rd"/{bin,sbin,dev,proc,sys,run,tmp,lib/modules,lib64,etc,usr/local,root,var,volume}
-while read -r digest path; do
-    file=build/cache/${path##*/}
-    if [[ ! -e $file ]];then
-        curl -fsSL --retry 3 "https://deb.debian.org/debian/pool/main/$path" -o "$file"
-    fi
-    echo "$digest  $file" | sha256sum -c -
-    dpkg-deb -x "$file" "$rd"
-done < tests/qemu/debs.lock
+fetch() {
+    local digest path file
+    while read -r digest path; do
+        file=build/cache/${path##*/}
+        if [[ ! -e $file ]];then
+            curl -fsSL --retry 3 "https://deb.debian.org/debian/pool/main/$path" -o "$file.part"
+            echo "$digest  $file.part" | sha256sum -c -
+            mv "$file.part" "$file"
+        fi
+        echo "$digest  $file" | sha256sum -c -
+        dpkg-deb -x "$file" "$rd"
+    done < "$1"
+}
+fetch tests/qemu/debs.lock
+if [[ $phase == interop ]];then
+    fetch tests/e2e/debs.lock
+fi
 rm -rf "${rd:?}/usr/share"
 cp "$sdk/usr/bin/"{ip,bash,nsenter,unshare} "$rd/usr/bin/"
 cp -L "$sdk/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" "$rd/lib64/"
@@ -34,7 +43,13 @@ ln -s /usr/bin/bash "$rd/bin/bash"
 ln -s xtables-legacy-multi "$rd/usr/sbin/iptables"
 ln -s xtables-legacy-multi "$rd/usr/sbin/ip6tables"
 cp build/out/{wg,wg-quick} "$rd/usr/bin/"
-for mod in ipv6 udp_tunnel ip6_udp_tunnel veth x_tables ip_tables iptable_filter ip6_tables ip6table_filter nf_conntrack nf_defrag_ipv4 nf_conntrack_ipv4 xt_conntrack nf_nat nf_nat_ipv4 iptable_nat nf_nat_masquerade_ipv4 ipt_MASQUERADE;do
+modules=(ipv6 udp_tunnel ip6_udp_tunnel veth x_tables ip_tables iptable_filter ip6_tables ip6table_filter
+    nf_conntrack nf_defrag_ipv4 nf_conntrack_ipv4 xt_conntrack nf_nat nf_nat_ipv4 iptable_nat
+    nf_nat_masquerade_ipv4 ipt_MASQUERADE)
+if [[ $phase == interop ]];then
+    modules+=(usb-common usbcore xhci-hcd xhci-pci mii usbnet cdc_ether)
+fi
+for mod in "${modules[@]}";do
     path=$(find "$kernel" -name "$mod.ko" -print -quit)
     x86_64-linux-gnu-strip --strip-debug -o "$rd/lib/modules/$mod.ko" "$path"
 done
@@ -46,14 +61,32 @@ browser_pid=
 cleanup() {
     if [[ -n $browser_pid ]];then kill "$browser_pid" 2>/dev/null || :;fi
     rm -f "$rd/seed" "$vm/rd.gz" "$vm/browser.sock"
+    if [[ $phase == interop ]]; then
+        rm -rf "${vm:?}/e2e" "${rd:?}/lab-keys"
+    fi
 }
 trap cleanup EXIT
 touch "$rd/synowg-lab"
 if [[ $phase != native ]]; then
+    # Run the real DSM SDK's read-only app privilege functions on synthetic accounts.
+    # These libraries are confined to the disposable test image.
+    for lib in libattr.so.1 libblkid.so.1 libboost_atomic.so.1.80.0 libboost_filesystem.so.1.80.0 \
+            libicudata.so.64 libicui18n.so.64 libicuuc.so.64 libjson-c.so.2 libjson.so libpam.so.0 \
+            libsqlite3.so.0 libsynoaccountdb.so.7 libsynoacl.so libsynobootseq.so.7 libsynocore.so.7 \
+            libsynohacore.so.7 libsynosdk.so.7 libsynosystemd.so.7 libuuid.so.1; do
+        cp -L "$sdk/usr/local/sysroot/usr/lib/$lib" "$rd/lib/"
+    done
+    for lib in libcrypt.so.1 libgcc_s.so.1 libm.so.6 libstdc++.so.6; do
+        cp -L "$sdk/usr/lib/x86_64-linux-gnu/$lib" "$rd/lib/"
+    done
+    python3 tests/qemu/acl.py
+    install -m 0755 tests/qemu/base.sh "$rd/base.sh"
     install -m 0755 tests/qemu/lifecycle.sh "$rd/lifecycle.sh"
     install -m 0644 tests/qemu/bridge.sh "$rd/bridge.sh"
     install -m 0644 artifacts/authorize.sh "$rd/authorize.sh"
-    install -m 0755 tests/qemu/systemctl "$rd/usr/bin/systemctl"
+    if [[ $phase != interop ]];then
+        install -m 0755 tests/qemu/systemctl "$rd/usr/bin/systemctl"
+    fi
     install -D -m 0755 tests/qemu/authenticate.cgi "$rd/usr/syno/synoman/webman/modules/authenticate.cgi"
     mkdir -p "$rd/fixture/target"
     tar -xf artifacts/SynoWG-r1000-DSM7.4-*.spk -C "$rd/fixture"
@@ -67,10 +100,17 @@ if [[ $phase != native ]]; then
         install -m 0755 tests/qemu/upgrade.sh "$rd/upgrade.sh"
     fi
 fi
+if [[ $phase == interop ]];then
+    bash tests/e2e/prepare.sh
+fi
 (
     cd "$rd"
     find . -print0 | cpio --null --owner=0:0 -o -H newc | gzip -1 | "$vm/ramdisk" "$vm/ramdisk.key" > "$vm/rd.gz"
 )
+if [[ $phase == interop ]];then
+    bash tests/e2e/run.sh
+    exit 0
+fi
 disk=$vm/volume.img
 if [[ $phase == upgrade ]];then disk=$vm/upgrade.img;fi
 if [[ ! -e $disk || $phase == install || $phase == gui || $phase == upgrade ]];then

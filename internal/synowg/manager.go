@@ -31,6 +31,7 @@ type Reply struct {
 	Installed       bool     `json:"installed"`
 	Active          bool     `json:"active"`
 	Module          bool     `json:"moduleReady"`
+	Now             int64    `json:"now,omitempty"`
 	System          string   `json:"system,omitempty"`
 	LastError       string   `json:"lastError,omitempty"`
 	Interfaces      []Status `json:"interfaces,omitempty"`
@@ -604,6 +605,7 @@ func (m *manager) handle(req Request) (result Reply) {
 	result.Installed = true
 	result.Active = m.active
 	result.Module = m.ready && modulePresent("wireguard")
+	result.Now = time.Now().Unix()
 	result.System = m.system
 	result.LastError = m.lastError
 	result.OK = err == nil

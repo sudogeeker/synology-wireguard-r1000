@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 mod=build/out/wireguard.ko
 readelf -h "$mod" | grep -q 'Advanced Micro Devices X86-64'
 readelf -h build/out/wg | grep -q 'Advanced Micro Devices X86-64'
+readelf -h build/out/synowg-app-priv | grep -q 'Advanced Micro Devices X86-64'
+readelf -d build/out/synowg-app-priv | grep -q 'libsynosdk.so.7'
+readelf -Ws build/out/synowg-app-priv | grep -q 'SLIBAppPrivUidPrivGet'
 [[ $(modinfo -F vermagic "$mod" | xargs) == '4.4.302+ SMP mod_unload' ]]
 [[ $(modinfo -F version "$mod") == '1.0.20220627' ]]
 modinfo -F parm "$mod" | grep -q '^synowg_owner:'

@@ -7,6 +7,7 @@ case "${1:-}" in
     start)
         test -x "$SYNOPKG_PKGDEST/ui/index.cgi"
         test -x "$SYNOPKG_PKGDEST/bin/synowg"
+        test -x "$SYNOPKG_PKGDEST/bin/synowg-app-priv"
         tmp=$(mktemp "$state.XXXXXX")
         trap 'rm -f "$tmp"' EXIT
         cat "$boot" > "$tmp"

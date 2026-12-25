@@ -3,5 +3,5 @@ package build
 
 import "embed"
 
-//go:embed out/wg out/wg-quick out/wireguard.ko
+//go:embed out/wg out/wg-quick out/wireguard.ko out/synowg-app-priv
 var Native embed.FS

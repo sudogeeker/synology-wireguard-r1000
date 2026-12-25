@@ -151,5 +151,6 @@ const messages = {
   purgeHelp: ["所有隧道、金鑰和本機備份將永久清除。","所有隧道、密钥和本地备份将永久清除。","This permanently erases every tunnel, key and local backup."],
   file: ["選擇檔案","选择文件","Choose file"],
   size: ["檔案太大","文件过大","File too large"],
+  transitionFailed: ["尚無法確認服務變更。請檢查管理工具狀態與 systemd 日誌。","尚无法确认服务变更。请检查管理工具状态与 systemd 日志。","Could not confirm the change. Check the helper status and systemd log."],
   accepted: ["已受理，正在重新檢查服務…","已受理，正在重新检查服务…","Accepted. Checking service status…"]
 };

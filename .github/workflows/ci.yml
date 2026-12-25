@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       lab:
-        description: Rebuild Synology GPL kernel and run the full isolated QEMU and Chromium suite
+        description: Rebuild Synology GPL kernel and run isolated QEMU, systemd, SSH, Chromium and cross-kernel tests
         required: false
         type: boolean
         default: false
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: r1000-${{ github.ref }}
+  group: r1000-${{ github.ref }}-${{ inputs.lab && 'lab' || 'native' }}
   cancel-in-progress: true
 
 jobs:
@@ -42,10 +42,11 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" build/out
       - name: Test helper, CLI, CGI and SPK
         run: |
-          shellcheck scripts/*.sh package/scripts/* tests/*.sh tests/qemu/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
+          shellcheck scripts/*.sh package/scripts/* tests/*.sh tests/{e2e,qemu}/*.sh tests/qemu/init tests/qemu/systemctl tests/qemu/authenticate.cgi
           node --check ui/app.js
           node --check ui/i18n.js
           node --check tests/browser/guest.cjs
+          node --check tests/browser/online.cjs
           make test
           make package
       - name: Test real WireGuard peers in isolated namespaces
@@ -65,5 +66,5 @@ jobs:
           CHROMIUM: /usr/bin/google-chrome
         run: |
           rm -f build/cache/*.txz
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 gcc-12 bc cpio bison flex libssl-dev libelf-dev fonts-noto-cjk
-          make test-qemu
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 gcc-12 bc cpio bison flex libssl-dev libelf-dev fonts-noto-cjk openssh-client
+          make test-qemu test-e2e
