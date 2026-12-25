@@ -6,6 +6,20 @@
 
 **1.0.0-0001 為實驗室驗收版。** 已用隔離 Linux 網路及 Synology 90080 GPL 原始碼重建的核心驗證原生模組、握手、資料傳輸和重啟流程。DS723+、正式 DSM 套件中心、登入與應用權限、官方手機用戶端和 QuickConnect 尚待實機驗收。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
 
+## 一鍵安裝
+
+用 DSM 管理員帳號 SSH 登入 DS723+，貼上這一行並按 Enter。若 `sudo` 提示密碼，輸入該管理員的密碼。
+
+```sh
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh; echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  $f" | sha256sum -c -; /bin/sh "$f"'
+```
+
+可從任意目錄執行。NAS 會經 HTTPS 從 `raw.githubusercontent.com` 匿名下載固定版本、核對 SHA-256、安裝並啟動 SPK、授權本機 root 管理服務、載入模組及測試臨時介面。看到「安裝及核心檢查完成」後即可關閉 SSH，在 **DSM 主選單 → SynoWG** 設定隧道。首次握手及服務測試通過後，可自行啟用開機自啟。
+
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+
+## 平台與版本
+
 | 項目 | 目標或建置結果 |
 | --- | --- |
 | NAS | DS723+，AMD Ryzen R1600，x86_64，`r1000`。安裝及啟動檢查會拒絕 `r1000nk`。 |
@@ -21,61 +35,11 @@
 
 上圖來自 Chromium 連到隔離客體中 SPK 的 CGI。畫面上的位址與公鑰均屬於一次性測試環境。
 
-## 取得與安裝
+## 隧道設定
 
-### 一鍵安裝
-
-**草稿階段請下載單一離線檔 `SynoWG-install.sh`。** 以有權限的帳戶登入 GitHub，從 v1.0.0-0001 的 Assets 下載，透過 File Station 上傳至測試 NAS。它內含簽署清單對應的 SPK，NAS 只需要本機工具，無須 GitHub 帳號或權杖。[草稿下載](https://github.com/sudogeeker/synology-wireguard-r1000/releases/tag/untagged-4e1a41a418c11d92d955)
-
-管理員一次 SSH 登入，進入存放該檔案的目錄，比對獨立取得的完整檔案 SHA-256 後執行下列整段指令。指令會先將檔案複製到 root 私有目錄再核對。執行代表授權安裝並啟動套件、安裝 root 管理服務、載入模組及測試臨時介面。完成後關閉 SSH，在 DSM 主選單開啟 SynoWG 建立隧道、驗證握手與服務，再選擇是否自啟。[執行範圍與撤銷](docs/SECURITY.md) · [卸載](docs/RECOVERY.md)
-
-```sh
-sudo /bin/sh -eu -c '
-  PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin
-  umask 077
-  d=$(mktemp -d /root/synowg.XXXXXXXX)
-  trap "rm -rf $d" EXIT
-  cp ./SynoWG-install.sh "$d/setup.sh"
-  cd "$d"
-  echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  setup.sh" | sha256sum -c -
-  /bin/sh ./setup.sh
-'
-```
-
-也可以在可信任電腦使用已核對指紋的專案公鑰和 `SynoWG-install.sh.sig` 驗證單檔簽章。單檔版使用 `base64`、`sha256sum`、`flock`、`synopkg` 和 `systemctl`。正式 DSM 套件中心的接受情況待實機驗證。
-
-```sh
-openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SynoWG-install.sh -sigfile SynoWG-install.sh.sig
-```
-
-### 線上下載安裝
-
-**需等 `v1.0.0-0001` 的簽署附件公開後才能線上安裝。** 管理員在 DS723+ 以 SSH 登入後，複製整段執行一次。NAS 需有 `curl`、`flock` 和支援 Ed25519 `-rawin` 的 OpenSSL。
-
-```sh
-sudo /bin/sh -eu -c '
-  PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin
-  umask 077
-  d=$(mktemp -d /root/synowg-download.XXXXXXXX)
-  trap "rm -rf $d" EXIT
-  cd "$d"
-  curl -fsSL --proto "=https" --proto-redir "=https" -o install-synowg.sh https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/main/install-synowg.sh
-  echo "9b0c0a47a43a940a668b1da9ca264bfbecb3ae278b744e738575196a673b9957  install-synowg.sh" | sha256sum -c -
-  /bin/sh ./install-synowg.sh
-'
-```
-
-指令會核對[安裝腳本](install-synowg.sh)的 SHA-256。腳本使用內建公鑰驗證發行簽章及檔案摘要，安裝並啟動 SPK、授權本機 root 管理服務，再執行核心檢查。成功後可登出並關閉 SSH，從 DSM 主選單開啟 SynoWG，接續下方第 3 步設定隧道。
-
-### 手動安裝與隧道設定
-
-GitHub 倉庫公開供 CI 建置。草稿 Release 的簽署附件由有權限的帳戶下載。一般 Actions 產物可用來重現建置和核對位元組。第一次安裝請先用獨立取得的發行公鑰核對 Ed25519 簽章和 SHA-256。[發行頁](https://github.com/sudogeeker/synology-wireguard-r1000/releases) · [驗證與安裝](docs/INSTALL.md)
-
-1. 在測試 NAS 的套件中心手動安裝並啟動 `SynoWG-r1000-DSM7.4-1.0.0-0001.spk`，從主選單開啟 SynoWG。
-2. 比對初始化畫面的版本、來源、`synowg` 摘要與已驗證的 `authorize.sh`。由管理員暫開 SSH，在 NAS 終端機執行該指令一次。確認 GUI 偵測到管理服務和核心檢查成功後，登出並關閉 SSH。
-3. 建立 `wg0`，讓 NAS 本機產生金鑰。複製公鑰或伺服器 Peer 片段交給伺服器管理員。編輯 Peer，填入伺服器公鑰、Endpoint、AllowedIPs、Keepalive、MTU 與服務目標。也可以匯入標準 `.conf` 的資料欄位。
-4. 按「立即連線」核對路由。新設定須在 **120 秒內**完成指定服務測試並確認近期握手。確認後再依需要勾選「開機自動啟動」。用獨立的授權用戶端驗證經隧道存取 NAS。
-5. 停用自啟會取消重試。「斷線」立即移除該條受管隧道。完整移除時先從「管理工具」撤銷授權，再由套件中心解除安裝。預設保留加密資料，永久清除須另行確認。
+1. 建立 `wg0`，讓 NAS 本機產生金鑰。複製公鑰或伺服器 Peer 片段交給伺服器管理員。編輯 Peer，填入伺服器公鑰、Endpoint、AllowedIPs、Keepalive、MTU 與服務目標。也可以匯入標準 `.conf` 的資料欄位。
+2. 按「立即連線」核對路由。新設定須在 **120 秒內**完成指定服務測試並確認近期握手。確認後再依需要勾選「開機自動啟動」。用獨立的授權用戶端驗證經隧道存取 NAS。
+3. 停用自啟會取消重試。「斷線」立即移除該條受管隧道。完整移除時先從「管理工具」撤銷授權，再由套件中心解除安裝。預設保留加密資料，永久清除須另行確認。
 
 SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受本機 Unix socket 的固定操作，擁有獨立的執行檔、核心模組、配置和服務單元。相容升級需要驗證版本和專案簽章。一般匯出會省略私鑰與 PSK，含秘密的備份以加密方式保存在 NAS，備份與還原都要再次驗證管理員身分。[權限與網路](docs/SECURITY.md) · [升級、備份、回滾及卸載](docs/RECOVERY.md)
 

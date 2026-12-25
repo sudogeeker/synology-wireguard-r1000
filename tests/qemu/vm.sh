@@ -31,6 +31,8 @@ fetch() {
 fetch tests/qemu/debs.lock
 if [[ $phase == interop ]];then
     fetch tests/e2e/debs.lock
+elif [[ $phase == installer ]];then
+    fetch <(awk '$2 ~ /\/(lighttpd(-mod-openssl)?|lib(nettle8|ssl3|xxhash0))_/ {print}' tests/e2e/debs.lock)
 fi
 rm -rf "${rd:?}/usr/share"
 cp "$sdk/usr/bin/"{ip,bash,nsenter,unshare,flock} "$rd/usr/bin/"
@@ -76,7 +78,7 @@ head -c 64 /dev/urandom > "$rd/seed"
 browser_pid=
 cleanup() {
     if [[ -n $browser_pid ]];then kill "$browser_pid" 2>/dev/null || :;fi
-    rm -f "$rd/seed" "$vm/rd.gz" "$vm/browser.sock"
+    rm -f "$rd/seed" "$vm/rd.gz" "$vm/browser.sock" "$rd/root/mirror.key"
     if [[ $phase == interop ]]; then
         rm -rf "${vm:?}/e2e" "${rd:?}/lab-keys"
     fi
@@ -112,6 +114,23 @@ if [[ $phase != native ]]; then
     if [[ $phase == installer ]];then
         install -m 0600 artifacts/SynoWG-install.sh "$rd/root/SynoWG-install.sh"
         install -m 0755 tests/qemu/installer.sh "$rd/lifecycle.sh"
+        # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
+        sysroot=$sdk/usr/local/sysroot/usr
+        cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"
+        cp -L "$sysroot/syno-junior/lib/libcurl.so.4" "$sysroot/lib/"libmbed{tls.so.14,x509.so.1,crypto.so.7} "$rd/lib/"
+        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -x509 -nodes -days 2 \
+            -subj '/CN=installer.test' -addext 'subjectAltName=DNS:installer.test' \
+            -keyout "$rd/root/mirror.key" -out "$rd/root/mirror.crt"
+        # The installer phase already runs as root. Adapt only the URL and this build's hash.
+        bundle_hash=$(sha256sum artifacts/SynoWG-install.sh | cut -d' ' -f1)
+        sed -nE '/^sudo .*curl .*SynoWG-install\.sh;/ {
+            s|^sudo ||
+            s|https://raw\.githubusercontent\.com/sudogeeker/synology-wireguard-r1000/[a-f0-9]{40}/|https://installer.test/|
+            s/[a-f0-9]{64}/'"$bundle_hash"'/
+            p
+        }' README.md > "$rd/root/online.sh"
+        [[ $(wc -l < "$rd/root/online.sh") == 1 ]]
+        grep -qF 'https://installer.test/SynoWG-install.sh' "$rd/root/online.sh"
     elif [[ $phase == upgrade ]];then
         SOURCE_DATE_EPOCH=$(awk '/^export SOURCE_DATE_EPOCH/{print $4}' build/versions.mk)
         export SOURCE_DATE_EPOCH

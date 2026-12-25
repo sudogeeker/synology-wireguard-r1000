@@ -44,7 +44,11 @@ Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共�
 2. 同一測試磁碟連續兩次無人登入冷啟。每次先清除中繼對該 Peer 的舊狀態，再驗證新握手和獨立 Peer 到客體服務的 HTTPS。每輪上傳與下載各 65,536 B，兩端 SHA-256 相同。終止 helper 主程序後驗證 systemd 復原。
 3. GUI 關閉自啟再啟動，保留加密設定，沒有新握手或隧道服務。重開自啟並停用套件後再開機，保持停用。啟用套件後恢復服務，GUI 再次核對管理員登入、撤銷和清除。卸載後最後一次開機確認無特權入口。
 
-## 單檔安裝器
+## 一行安裝及離線安裝器
+
+2026-12-26 以未登入的 HTTPS 用戶端從公開倉庫的固定提交下載安裝器與簽章。HTTP 200，安裝器 3,366,545 bytes，SHA-256 為 `de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3`。Ed25519 驗簽成功。與本機簽署的單檔和 GitHub Actions 的建置結果逐位元組相同。[公開安裝檔與來源](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [安裝器 CI](https://github.com/sudogeeker/synology-wireguard-r1000/actions/runs/51844389250)
+
+隔離 QEMU 客體以 Synology Toolkit 的 `curl` 連線至客體 loopback 上的 HTTPS 測試站。測試從 README 取出指令，客體已是 root，省略 `sudo`、換成測試站位址並使用當次建置摘要，本次與公開檔案摘要相同。HTTP 404 和內容遭改動均在執行前停止，回傳失敗並清除暫存檔。從 `/tmp` 執行安裝與重跑皆成功，核心就緒，管理服務 PID 相同。此流程的 `synopkg` 和 `systemctl` 使用測試替身，實際 SSH 及 sudo 驗證見上節。
 
 補充的單檔安裝測試於 2026-12-26 使用相同的發行 SPK 和 GPL 測試核心。執行 `bash tests/qemu/suite.sh installer` 前先以 `make lab-kernel` 準備環境。客體離線執行完整安裝檔，成功載入模組並回報 `module_ready=true`，重複執行仍為同一個管理服務且沒有自動建立隧道。損壞的 SPK 在安裝前遭拒，缺少依賴會移除本次新安裝的套件。竄改套件目錄的 helper 後重跑遭拒，既有受信任服務仍能工作。最後撤銷、移除與檢查暫存目錄均通過。此輪的 `synopkg` 和 `systemctl` 是測試替身。
 

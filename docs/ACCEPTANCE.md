@@ -18,7 +18,12 @@
 
 拓撲採用伺服器 `10.77.0.1`、NAS `10.77.0.2`、獨立用戶端 `10.77.0.3`。兩個 Peer 各自連向中繼伺服器。中繼只允許測試來源、目的與回程。範例中的 Endpoint 改為實驗室的 DNS 名稱。NAS 的 AllowedIPs 包含伺服器與授權用戶端兩個 `/32`。先選定一個透過隧道可達的 NAS 服務，並讓測試用戶端僅經 WireGuard 存取 `10.77.0.2`。[NAS](examples/nas.conf.example) · [伺服器](examples/server.conf.example) · [用戶端](examples/client.conf.example)
 
-## 主流程
+## 一行安裝
+
+- [ ] 在全新的測試 NAS 由管理員 SSH 登入，從家目錄貼上 [README 的單行指令](../README.md#一鍵安裝)。確認只出現 DSM 本機的 sudo 授權，整個流程從 GitHub 匿名下載到完成核心檢查，無須傳檔、切換目錄或另行初始化。
+- [ ] 核對 `active=true module_ready=true`，主選單可開啟 SynoWG，尚無隧道。再次執行同一行，確認套件與管理服務只有一份，下載暫存檔已清除。關閉 SSH，繼續主流程的 GUI 建立隧道步驟。
+
+## 套件中心安裝與共用主流程
 
 - [ ] SSH 關閉。記錄 DSM 控制台的網路狀態、LAN 管理、DNS 解析、其他套件和允許範圍內的 QuickConnect 基準。若實驗網沒有 QuickConnect 連線條件，此項單列未測。
 - [ ] 從獨立可信任的交付管道核對發行公鑰指紋、簽章、摘要與初始化指令。在套件中心手動安裝及啟動 SPK。確認主選單和套件中心「開啟」都可進入，切換繁中、簡中、英文。[安裝步驟](INSTALL.md)

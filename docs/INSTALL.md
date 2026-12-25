@@ -1,14 +1,43 @@
 # 安裝與第一次連線
 
-本版適用於 DS723+、AMD Ryzen R1600、`r1000`、x86_64。目標韌體是 DSM 7.4.1-90080 Update 2。套件中心安裝與一次性系統授權是兩個獨立步驟。這份流程的實驗室證據與 DS723+ 實機待驗項目列於[測試報告](TEST-REPORT.md)。
+本版適用於 DS723+、AMD Ryzen R1600、`r1000`、x86_64。目標韌體是 DSM 7.4.1-90080 Update 2。安裝與管理員授權可以一次完成。DS723+ 實機待驗項目列於[測試報告](TEST-REPORT.md)。
 
-## 單檔安裝
+## 一鍵安裝
 
-v1.0.0-0001 的 `SynoWG-install.sh` 是可單獨使用的離線附件。管理員在電腦下載，經 File Station 傳入測試 NAS，再於檔案所在目錄執行 README 的整段授權指令。指令先驗證 root 私有副本，腳本再核對內含 SPK 和安裝後複製的 helper。它使用 DSM 的 `synopkg` 安裝並啟動，執行與手動安裝相同的管理員授權及 `preflight`。成功後直接進入 GUI 設定隧道。[單檔指令](../README.md#一鍵安裝)
+使用 DSM 管理員帳號 SSH 登入後，複製 README 頂端的一行指令執行。可從任何目錄啟動。首次安裝只需一次 `sudo` 授權，NAS 可匿名存取 GitHub 公開倉庫。Release 草稿的存取權限與這條指令分開。[複製一鍵安裝指令](../README.md#一鍵安裝)
 
-此版本的單檔安裝器晚於 SPK 加入草稿，有獨立的 `SynoWG-install.sh.sig`。以原發行公鑰核對安裝器簽章，原版 `SHA256SUMS` 繼續用於核對內含的 SPK 和 helper。小寫檔名 `install-synowg.sh` 是需要另外取得發行附件的來源腳本。
+1. 指令使用 `curl` 經 HTTPS 從固定提交下載 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
+2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝、啟動。它會在 root 私有目錄驗證 helper 副本，再執行 `authorize` 和 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
+3. 看到「安裝及核心檢查完成」即可關閉 SSH，從 **DSM 主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
 
-## 取得發行檔並核對來源
+## 離線安裝與獨立驗證
+
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh)
+
+若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
+
+```sh
+openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SynoWG-install.sh -sigfile SynoWG-install.sh.sig
+```
+
+僅離線安裝需要用 File Station 上傳檔案，SSH 登入 NAS 後在檔案所在目錄執行下列指令。
+
+```sh
+sudo /bin/sh -eu -c '
+  PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  umask 077
+  d=$(mktemp -d /root/synowg.XXXXXXXX)
+  trap "rm -rf $d" EXIT
+  cp ./SynoWG-install.sh "$d/setup.sh"
+  cd "$d"
+  echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  setup.sh" | sha256sum -c -
+  /bin/sh ./setup.sh
+'
+```
+
+此版本的單檔安裝器晚於 SPK 加入草稿，有獨立的 `SynoWG-install.sh.sig`。安裝分支的 `SHA256SUMS` 涵蓋安裝器與對應原始碼，草稿附件中的清單涵蓋 SPK 和 helper。以下是選擇在套件中心手動安裝 SPK 時的程序。
+
+## 手動安裝 SPK 與核對來源
 
 從專案對應版本下載 SPK、`authorize.sh`、`synowg`、`SHA256SUMS`、`SHA256SUMS.sig` 及 `release.pub`。GitHub 的草稿 Release 只有具備相應權限的帳戶可見。Actions 的一般建置產物可供交叉比對。[GitHub Releases](https://github.com/sudogeeker/synology-wireguard-r1000/releases)
 
@@ -26,7 +55,7 @@ cat authorize.sh
 
 取得全部發行附件時，可直接執行 `sha256sum -c SHA256SUMS`。專案的 Ed25519 簽章用於核對發行檔及 helper 的相容更新。DSM 套件中心仍依照 Synology 的第三方套件政策處理 SPK。
 
-## 一次性授權
+## 手動安裝的一次性授權
 
 1. 先在測試 NAS 檢查「控制台 → 資訊中心」的機型與 DSM 完整版本。DS725+ 使用的 `r1000nk` 不相容。檢查 LAN 1 位址、預設閘道、DNS、QuickConnect 和其他套件連線，記錄基準。
 2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0001.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
