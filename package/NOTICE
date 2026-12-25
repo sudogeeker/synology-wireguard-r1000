@@ -9,5 +9,8 @@ The module, wg and wg-quick are distributed under GPL-2.0. See GPL-2.0.
 Source tags, corresponding source archives, patches and build instructions are in
 the matching project release. Individual files retain their upstream notices.
 The Go runtime and standard library are copyright The Go Authors. See GO-LICENSE.
-WireGuard is a registered trademark of Jason A. Donenfeld.
+WireGuard and the WireGuard logo are registered trademarks of Jason A. Donenfeld.
+WireGuard icon artwork from https://www.wireguard.com/img/icons/favicon-512.png
+SHA-256 6a6539cf6ad704c288fd8d3f19851e311e4bc303caab55569b6fec330c3f8ecc
+Resized for the DSM package, application launcher and administrator page.
 This community package is maintained independently of Synology and WireGuard.

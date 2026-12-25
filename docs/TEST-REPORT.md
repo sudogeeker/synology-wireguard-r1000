@@ -1,0 +1,49 @@
+# SynoWG 1.0.0-0001 測試報告
+
+2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**原生核心互通與隔離實驗室驗收通過。DS723+ 實機待驗。** 發行附件 `COMMIT` 提供精確來源提交，`SHA256SUMS.sig` 可驗證整份發行清單。
+
+## 建置與來源
+
+- Synology 官方 DSM 7.4 r1000 Toolkit 90074，GCC 12.2.0。`wireguard.ko` 1.0.20220627，`4.4.302+ SMP mod_unload`，srcversion `1DC467EAB90EA95663D913A`。`wg`、Linux `wg-quick` 1.0.20260223。管理工具及 CGI 使用 Go 1.26.12。
+- `make verify-source` 核對固定摘要、兩個 WireGuard tag 的簽章、commit 和完整原始碼。Toolkit 核心配置與 90080 GPL 的 `synoconfigs/r1000` 逐位元組相同。檢查 ELF 架構、輸出符號、依賴及 userspace fallback 路徑。[版本與來源](BUILD.md)
+- `make test`、`go vet`、Go race 測試、ShellCheck、JavaScript 語法及重複打包比對通過。檢查套件帳戶、七個腳本、授權文字、主選單註冊、圖示及封存權限。
+- 核心和管理工具的受測提交為 `79511bd0640bf6943848172be0d26a669d7fc131`。該次 GitHub x86_64 輸出與 ARM64 開發機產出的七個檔案逐位元組相同。發行版隨後更新官方圖示、頁面圖片、測試與說明文件。核心、工具、helper、一次性授權指令和發行公鑰沿用相同位元組。[自動 CI](https://github.com/sudogeeker/synology-wireguard-r1000/actions/runs/51840325747) · [完整實驗室 CI](https://github.com/sudogeeker/synology-wireguard-r1000/actions/runs/51840332502)
+
+| 發行檔案 | SHA-256 |
+| --- | --- |
+| `SynoWG-r1000-DSM7.4-1.0.0-0001.spk` | `5471ec3948f0771ae7a4d90476e1dda5eed5badf9a88ac9acf5c97e5ab83b1fb` |
+| `wireguard.ko` | `c6e40e63a39b5c948620e21a93853158d2c0fe8071e8aa2ac6a4138e0d615b34` |
+| `synowg` | `fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1` |
+| `authorize.sh` | `f725a13615f37eb3028237fc79f25c8c9e362c038b42d345c2881d1af4bdda46` |
+
+## 單元與模擬測試
+
+Go 測試涵蓋設定白名單、未知欄位及指令鉤子拒絕、金鑰隱藏、加密儲存和權限、路由與 DNS 衝突、握手時效、停用優先、重試、未完成交易復原、更新驗簽及版本限制。DSM 版本檔、套件控制器與登入會話使用測試資料。存取檢查使用官方 SDK 函式及合成的應用程式權限資料庫。
+
+## Linux 原生核心
+
+在 Debian 13 ARM64、Linux `6.12.121+deb13-cloud-arm64` 中執行 `make test-linux`。獨立 PID、mount 和 network namespace 內建立真實核心 Peer。一次量測 RX 476 B、TX 564 B。IPv4、IPv6、多介面、服務可達性、無握手、已握手但 TCP 不通、重複啟停、同名介面及路由保護、改名、MTU、AllowedIPs、路由與防火牆遺失復原均通過。
+
+Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共用 LAN 的多隧道保護及最後一條隧道清理。`ip_forward` 原值為 0 和 1 的兩種情境均保留。開發機介面、IPv4 和 IPv6 預設路由及規則、DNS、轉送值、boot ID 的前後摘要一致。
+
+## Synology GPL 核心與 SPK
+
+`make test-qemu` 用 QEMU 10.0.13、x86_64 GCC 12.4.0、Synology 7.4-90080 r1000 GPL 原始碼重建 `4.4.302+`。客體以實驗室金鑰簽署測試 initramfs。配置啟用 `CONFIG_MODULE_SIG`，未強制模組簽章。載入未簽署實驗模組時核心記錄 taint 警告。正式 DSM 的載入政策仍須核對。
+
+- 核心先拒絕 `4.4.301+` 負向對照，隨後載入發行版 `wireguard.ko`，確認 `DEVTYPE=wireguard`、雙端握手和雙向 ping。實測一輪用戶端 RX 860 B、TX 1096 B，伺服器 RX 948 B、TX 860 B。`wg-quick` 重複啟停及三輪建立與刪除均通過。
+- 發行腳本以 UID 103 執行，CGI 為 UID 102。驗證未授權只能查看說明、非管理員、失效登入、ACL 拒絕、非同源和含命令的匯入均遭拒絕。缺少依賴、模組拒載及啟用後啟動失敗均回傳錯誤並回滾。
+- Chromium 真實操作三語畫面、NAS 端產生金鑰、匯入、多介面、Peer 編輯、清除 PSK、加密備份與還原、預覽、首次連線和自啟。確認狀態回應與日誌不含測試私鑰或 PSK。
+- 辨識 `r1000nk`、版本變更復檢、DNS 延遲、網路復原、停止重試、120 秒未確認回滾、Gateway、相容簽署更新、舊版與未簽署更新拒絕、手動及失敗回滾、保留金鑰、清除和共用模組保護均通過。升級情境使用獨立的實驗室簽章金鑰。
+- 另以 Synology 90080 GPL 重建的 iproute2 ss160111、iputils s20180629 和 iptables 1.8.3 測試雙向 IPv4／IPv6、NAT 和 LAN 存取。Gateway 回滾及停止後既有 FORWARD 規則仍存在。
+
+## SSH 一次性初始化與六輪開機
+
+`make test-e2e` 在隔離 TAP 網路連接 QEMU 的發行模組與 Linux 原生中繼及獨立用戶端。客體使用真實 Debian systemd 252、Dropbear、PAM sudo、低權限 lighttpd HTTPS 和 SPK CGI。`pkgctl-SynoWG.service`、認證 CGI 及 DSM 身分資料為替身。
+
+1. 從 SSH 關閉開始。只在首次開機開放隔離客體 SSH，測試管理員以非 root 帳戶登入一次，經 sudo 執行發行指令。關閉 SSH，Chromium 透過 HTTPS 完成設定、測試、確認、自啟及登出。
+2. 同一測試磁碟連續兩次無人登入冷啟。每次先清除中繼對該 Peer 的舊狀態，再驗證新握手和獨立 Peer 到客體服務的 HTTPS。每輪上傳與下載各 65,536 B，兩端 SHA-256 相同。終止 helper 主程序後驗證 systemd 復原。
+3. GUI 關閉自啟再啟動，保留加密設定，沒有新握手或隧道服務。重開自啟並停用套件後再開機，保持停用。啟用套件後恢復服務，GUI 再次核對管理員登入、撤銷和清除。卸載後最後一次開機確認無特權入口。
+
+## 待實機驗收
+
+Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。正式 DS723+ 的 DSM 7.4.1-90080 Update 2 核心、套件中心、主選單、權限與會話、真實重開機、官方手機用戶端、QuickConnect 和其他套件連線皆未實測。全程使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)

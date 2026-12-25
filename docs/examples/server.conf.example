@@ -1,0 +1,15 @@
+# Example for the public server. Preserve the server's existing keys, clients and firewall policy.
+[Interface]
+PrivateKey = <SERVER_PRIVATE_KEY>
+Address = 10.77.0.1/24
+ListenPort = 51820
+
+# DS723+
+[Peer]
+PublicKey = <NAS_PUBLIC_KEY>
+AllowedIPs = 10.77.0.2/32
+
+# Authorized remote client
+[Peer]
+PublicKey = <CLIENT_PUBLIC_KEY>
+AllowedIPs = 10.77.0.3/32

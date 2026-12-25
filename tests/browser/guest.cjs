@@ -55,7 +55,11 @@ async function exercise(conn) {
   async function cgi(route) {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin || url.pathname !== script) return route.abort();
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/webman/3rdparty/SynoWG/images/icon_64.png") {
+      return route.fulfill({path:path.join(directory,"root/fixture/target/ui/images/icon_64.png"),contentType:"image/png"});
+    }
+    if (url.pathname !== script) return route.abort();
     const asset = url.searchParams.get("asset") || "-";
     const payload = req.postDataBuffer();
     if (req.method() === "POST") {
@@ -111,6 +115,7 @@ async function exercise(conn) {
     const picture = file => page.screenshot({path:path.join(directory,file+".png"),fullPage:true});
     const entered = async () => {
       await page.goto(origin + script, {waitUntil:"domcontentloaded"});
+      await page.waitForFunction(() => document.querySelector(".brand img")?.naturalWidth === 64);
       await page.waitForSelector('main[aria-busy="false"]');
     };
     const readyUI = async () => {

@@ -1,0 +1,10 @@
+# Official WireGuard client using the same public server.
+[Interface]
+PrivateKey = <CLIENT_PRIVATE_KEY>
+Address = 10.77.0.3/32
+
+[Peer]
+PublicKey = <SERVER_PUBLIC_KEY>
+Endpoint = vpn.example.com:51820
+AllowedIPs = 10.77.0.1/32, 10.77.0.2/32
+PersistentKeepalive = 25

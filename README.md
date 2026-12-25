@@ -1,23 +1,53 @@
-# SynoWG · synology-wireguard-r1000
+# <img src="package/icons/64.png" width="40" height="40" alt="WireGuard"> SynoWG · synology-wireguard-r1000
 
-SynoWG 讓 Synology DS723+ 直接使用 Linux 核心的 WireGuard，從 DSM 桌面或 `synowg` 管理多條隧道。預設採 Endpoint 模式，由 NAS 主動連線至既有公網伺服器。執行時使用 `wireguard.ko`、原生 `wg` 和標準 WireGuard 資料格式，另附僅使用核心介面的 `wg-quick`。
+[![Build DSM 7.4 r1000](https://github.com/sudogeeker/synology-wireguard-r1000/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sudogeeker/synology-wireguard-r1000/actions/workflows/ci.yml)
 
-目標為 AMD Ryzen R1600、x86_64、`r1000` 與 DSM 7.4.1-90080 Update 2。套件會核對 DS723+、DSM、核心、模組、依賴、實際介面類型及核心 WireGuard 查詢結果。`r1000nk` 不在支援範圍內。
+在 **Synology DS723+** 上用 Linux 核心執行 WireGuard，從 DSM 主選單或 `synowg` 管理多條隧道。預設由 NAS 主動連到既有公網 WireGuard 伺服器。NAS 沿用 DSM 的預設閘道及 DNS，只加入經核對的分流路由。選用的 IPv4 Gateway 可將指定來源轉送至直連 LAN，並選擇是否做 NAT。
 
-**目前為實驗室驗收版本。DS723+ 實機、DSM 套件中心、登入授權與 QuickConnect 仍待實機驗證。** 實驗室已在隔離 Linux 命名空間與依 Synology 7.4-90080 GPL 原始碼重建的 x86_64 核心測試。
+**1.0.0-0001 為實驗室驗收版。** 已用隔離 Linux 網路及 Synology 90080 GPL 原始碼重建的核心驗證原生模組、握手、資料傳輸和重啟流程。DS723+、正式 DSM 套件中心、登入與應用權限、官方手機用戶端和 QuickConnect 尚待實機驗收。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
 
-## 使用方式
+| 項目 | 目標或建置結果 |
+| --- | --- |
+| NAS | DS723+，AMD Ryzen R1600，x86_64，`r1000`。安裝及啟動檢查會拒絕 `r1000nk`。 |
+| DSM | 7.4.1-90080 Update 2。授權及開機時重新核對機型、DSM 版本和核心。 |
+| 官方工具鏈 | Synology DSM 7.4 r1000 Toolkit 90074，GCC 12.2.0 |
+| 核心模組 | `wireguard.ko` 1.0.20220627，`4.4.302+ SMP mod_unload` |
+| 工具 | `wg` 和 Linux `wg-quick` 1.0.20260223，限核心介面 |
+| 管理介面 | 繁體中文、简体中文、English。沿用 DSM 登入並核對管理員群組及應用程式權限。 |
 
-1. 從本專案的 Release 取得 SPK、`authorize.sh`、`SHA256SUMS` 和簽章，先用獨立信任的專案公鑰核對檔案。
-2. 在 DSM 套件中心手動安裝並啟動 SynoWG，從主選單以管理員開啟應用程式。初始畫面會列出發行版本、授權範圍與一次性指令。
-3. 管理員在 NAS 終端機執行已驗證的初始化指令。它會先在 root 私有目錄重新核對 `synowg`，再安裝本機管理工具和 systemd 服務。回到 GUI 確認核心檢查結果後即可關閉 SSH。
-4. 建立隧道，在 NAS 產生金鑰，複製公鑰與伺服器 Peer 片段。填入公網伺服器公鑰、Endpoint、必要的 AllowedIPs、MTU 和測試位址。也能匯入 `.conf`。命令鉤子、未知欄位及全域路由會被拒絕。
-5. 預覽路由後立即連線。新設定有 120 秒確認期限，必須通過近期握手與指定服務測試才能確認。要在開機恢復該隧道，另行勾選自啟。
-6. 解除安裝時先關閉自啟並斷線，再到管理工具撤銷授權，最後由套件中心移除 SPK。預設保留加密設定，永久清除需要明確選擇。
+模組和工具均從固定的上游原始碼編譯。執行環境只需 DSM 主機。核心拒載時管理工具會回報失敗，隧道會停止。套件啟動、模組就緒、介面啟動、Peer 最近握手及實際服務可達各有自己的狀態。
 
-DSM 套件使用套件帳戶。管理員另行授權的 root 服務只接受本機 Unix socket 操作。普通套件升級不會替換這個服務。含秘密的備份留在 NAS 的加密儲存區。一般匯出會移除私鑰與 PSK。
+![繁中管理頁顯示實驗室的核心介面、Peer 握手、RX、TX、服務測試和自啟狀態](docs/images/connected.png)
+
+上圖來自 Chromium 連到隔離客體中 SPK 的 CGI。畫面上的位址與公鑰均屬於一次性測試環境。
+
+## 取得與安裝
+
+GitHub 倉庫公開供 CI 建置。草稿 Release 的簽署附件由有權限的帳戶下載。一般 Actions 產物可用來重現建置和核對位元組。第一次安裝請先用獨立取得的發行公鑰核對 Ed25519 簽章和 SHA-256。[發行頁](https://github.com/sudogeeker/synology-wireguard-r1000/releases) · [驗證與安裝](docs/INSTALL.md)
+
+1. 在測試 NAS 的套件中心手動安裝並啟動 `SynoWG-r1000-DSM7.4-1.0.0-0001.spk`，從主選單開啟 SynoWG。
+2. 比對初始化畫面的版本、來源、`synowg` 摘要與已驗證的 `authorize.sh`。由管理員暫開 SSH，在 NAS 終端機執行該指令一次。確認 GUI 偵測到管理服務和核心檢查成功後，登出並關閉 SSH。
+3. 建立 `wg0`，讓 NAS 本機產生金鑰。複製公鑰或伺服器 Peer 片段交給伺服器管理員。編輯 Peer，填入伺服器公鑰、Endpoint、AllowedIPs、Keepalive、MTU 與服務目標。也可以匯入標準 `.conf` 的資料欄位。
+4. 按「立即連線」核對路由。新設定須在 **120 秒內**完成指定服務測試並確認近期握手。確認後再依需要勾選「開機自動啟動」。用獨立的授權用戶端驗證經隧道存取 NAS。
+5. 停用自啟會取消重試。「斷線」立即移除該條受管隧道。完整移除時先從「管理工具」撤銷授權，再由套件中心解除安裝。預設保留加密資料，永久清除須另行確認。
+
+SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受本機 Unix socket 的固定操作，擁有獨立的執行檔、核心模組、配置和服務單元。相容升級需要驗證版本和專案簽章。一般匯出會省略私鑰與 PSK，含秘密的備份以加密方式保存在 NAS，備份與還原都要再次驗證管理員身分。[權限與網路](docs/SECURITY.md) · [升級、備份、回滾及卸載](docs/RECOVERY.md)
+
+## 連線範例
+
+以 `10.77.0.1` 為公網 WireGuard 伺服器的隧道位址。NAS 是 `10.77.0.2`，遠端用戶端是 `10.77.0.3`。兩者都主動連到伺服器，伺服器只允許授權的 Peer 之間轉送。將範例中的 Endpoint 及金鑰占位文字換成各裝置的實際資料。
+
+| 設定 | Peer 的 AllowedIPs |
+| --- | --- |
+| [NAS Endpoint](docs/examples/nas.conf.example) | 伺服器與授權用戶端 `10.77.0.1/32, 10.77.0.3/32`，`PersistentKeepalive = 25` |
+| [公網中繼伺服器](docs/examples/server.conf.example) | NAS Peer 設 `10.77.0.2/32`，另一個用戶端 Peer 設 `10.77.0.3/32` |
+| [官方 WireGuard Client](docs/examples/client.conf.example) | 透過伺服器到達 `10.77.0.1/32, 10.77.0.2/32` |
+
+預設 Endpoint 模式阻擋經該介面的轉送，保留全機 `ip_forward` 原值。Gateway 模式另選授權來源、LAN 介面和目的網段。匯入只接受明列的設定欄位，會拒絕指令鉤子、未知欄位、全域路由及衝突網段。[欄位與 Gateway 設定](docs/INSTALL.md#匯入及編輯)
 
 ## 管理命令
+
+`synowg` 安裝於 `/usr/local/bin/synowg`。以下使用已填入金鑰、屬於 root 且權限為 `0600` 的實驗室設定。GUI 新建隧道可直接在 NAS 產生私鑰。
 
 ```sh
 sudo synowg preflight
@@ -34,28 +64,31 @@ sudo synowg disable wg0
 sudo synowg down wg0
 ```
 
-`status` 分別顯示模組、介面、最近握手、Peer 流量及服務測試。`test` 可使用隧道內的單一對端 IP 做 ICMP 探測，或指定 `IP:port` 測試 TCP。`disable` 取消自啟與重試，`down` 中止當前連線。`synowg --help` 列出其他操作。
+`synowg --json status` 可讀取每個 Peer 的握手時間及 RX、TX。服務測試可指定單一隧道 IP 或 `IP:port`。`synowg --help` 列出 Peer、Gateway、備份、復原、去密匯出、日誌與撤銷命令。另附的 `wg-quick` 可由管理員手動測試獨立的暫時隧道。[手動工具用法](docs/INSTALL.md#管理員手動使用-wg-quick)
 
-## 建置與測試
+## 建置與驗證
 
-建議使用可執行 `chroot` 的 Linux x86_64 開發環境，預留 12 GiB 給官方工具鏈與編譯產物。ARM64 開發機另需註冊 x86_64 的 QEMU binfmt。建置過程使用 Synology 官方 7.4 r1000 toolkit 90074、Go 1.26.12 和固定 SHA-256 的兩份 WireGuard 上游原始碼。
+在可執行 `chroot` 的 Linux 開發機準備 Go 1.26.12 與建置依賴。ARM64 另需 x86_64 的 QEMU binfmt。主要流程、工具鏈來源、版本鎖定、授權與簽章操作見[建置文件](docs/BUILD.md)。
 
 ```sh
 make verify-source
 make build
 make test
-make test-linux
 make package
 (cd artifacts && sha256sum -c SHA256SUMS)
-make clean
 ```
 
-`make test-linux` 在新建的 mount、PID 和 network namespace 執行，需要原生 WireGuard 核心支援與管理權限。`make clean` 清除建置產物，`make distclean` 另清除工具鏈、下載快取與實驗室磁碟。GitHub Actions 會自動編譯、測試及上傳 SPK。
+- `make test-linux` 在新的 PID、mount 及網路命名空間中測試真實的 Linux 核心 WireGuard。
+- `make test-qemu` 重建 Synology GPL 核心，以獨立客體測試發行模組、SPK 腳本、管理介面及失敗復原。
+- `make test-e2e` 以真實 systemd、SSH、sudo、HTTPS、Chromium 及獨立 Linux Peer 驗證跨核心開機生命週期。DSM 帳戶、會話與套件控制環境由測試資料提供。
+- `make clean` 移除建置輸出，保留下載與 SDK 快取。`make distclean` 另移除工具鏈、快取與實驗室磁碟。
+
+GitHub Actions 在每次推送 `main` 或提出 pull request 時編譯並測試。選擇 **Run workflow** 並啟用 `lab` 可跑完整的隔離客體與跨核心驗收。[工作流程](.github/workflows/ci.yml) · [CI 紀錄](https://github.com/sudogeeker/synology-wireguard-r1000/actions)
 
 ## 上游與授權
 
-本專案保留 Andreas Runfalk 專案的提交歷史、MIT 授權及適用的 DSM 修補。WireGuard 模組、工具與 wg-quick 採 GPL-2.0，原始碼、修補與授權隨版本提供。WireGuard 是 Jason A. Donenfeld 的註冊商標。
+本專案保留 Andreas Runfalk 原始提交歷史、MIT 授權及適用的 DSM 修補。WireGuard 核心模組、工具與 wg-quick 採 GPL-2.0。發行包提供對應原始碼、修補及授權。WireGuard 是 Jason A. Donenfeld 的註冊商標。
 
-- 原專案與開發參考。[runfalk](https://github.com/runfalk/synology-wireguard) · [vegardit](https://github.com/vegardit/synology-wireguard) · [Blackvoid](https://www.blackvoid.club/wireguard-spk-for-your-synology-nas/)
+- 上游專案及開發參考。[runfalk](https://github.com/runfalk/synology-wireguard) · [vegardit](https://github.com/vegardit/synology-wireguard) · [BlackVoid](https://www.blackvoid.club/wireguard-spk-for-your-synology-nas/)
 - 固定版本的上游。[wireguard-linux-compat 1.0.20220627](https://git.zx2c4.com/wireguard-linux-compat/tag/?h=v1.0.20220627) · [wireguard-tools 1.0.20260223](https://git.zx2c4.com/wireguard-tools/tag/?h=v1.0.20260223)
 - 編譯工具與授權。[Synology 7.4 toolkit](https://archive.synology.com/download/ToolChain/toolkit/7.4) · [LICENSE](LICENSE) · [NOTICE](package/NOTICE)

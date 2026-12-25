@@ -92,7 +92,7 @@ cgi.assign = ( ".cgi" => "" )
 ssl.engine = "enable"
 ssl.pemfile = "/lab-keys/nas.crt"
 ssl.privkey = "/lab-keys/web.key"
-mimetype.assign = ( ".html" => "text/html" )
+mimetype.assign = ( ".html" => "text/html", ".png" => "image/png" )
 EOF
 install -m 0755 tests/e2e/init.sh "$rd/lab-init"
 install -m 0755 tests/e2e/guest.sh "$rd/lab-guest"
