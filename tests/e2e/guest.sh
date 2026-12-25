@@ -6,7 +6,8 @@ trap 'echo "SYNOWG TEST lab guest failed at $LINENO"; sync; busybox poweroff -f'
 pkg=/var/packages/SynoWG
 boot=$(cat /run/lab.boot)
 export SYNOPKG_PKGDEST=$pkg/target SYNOPKG_PKGVAR=$pkg/var SYNOPKG_DSM_ARCH=r1000
-export SYNOPKG_PKGVER=1.0.0-0001
+SYNOPKG_PKGVER=$(awk -F'"' '/^version=/ {print $2}' /fixture/INFO)
+export SYNOPKG_PKGVER
 package() { su -s /bin/sh SynoWG -c "$pkg/scripts/$1"; }
 expect() {
     local command

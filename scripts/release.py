@@ -76,7 +76,7 @@ def source(version, commit, stage):
             stream.write(buffer.getvalue())
 
 
-def release(version, key):
+def release(version, key, helper_version):
     if run("git", "status", "--porcelain"):
         raise ValueError("commit the source before producing a signed release")
     commit = run("git", "rev-parse", "HEAD").decode().strip()
@@ -87,8 +87,8 @@ def release(version, key):
         package(version, stage)
         installer = (stage / "SynoWG-install.sh").read_bytes()
         (stage / "SynoWG-install.sh.sig").write_bytes(sign(installer, key, PUBLIC))
-        swu = update(version, stage / "synowg", stage / "wireguard.ko", key)
-        (stage / f"SynoWG-r1000-{version}.swu").write_bytes(swu)
+        swu = update(helper_version, stage / "synowg", stage / "wireguard.ko", key)
+        (stage / f"SynoWG-r1000-{helper_version}.swu").write_bytes(swu)
         source(version, commit, stage)
         shutil.copy(ROOT / "docs/TEST-REPORT.md", stage / "TEST-REPORT.md")
         (stage / "COMMIT").write_text(commit + "\n")
@@ -103,6 +103,7 @@ def release(version, key):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
+    parser.add_argument("--helper-version", required=True)
     parser.add_argument("--key", type=Path, required=True)
     args = parser.parse_args()
-    release(args.version, args.key.absolute())
+    release(args.version, args.key.absolute(), args.helper_version)

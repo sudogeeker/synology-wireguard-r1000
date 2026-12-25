@@ -20,7 +20,8 @@ app=$pkg/target
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
 export SYNOPKG_PKGDEST=$app SYNOPKG_PKGVAR=$pkg/var SYNOPKG_DSM_ARCH=r1000
-export SYNOPKG_PKGVER=1.0.0-0001 SYNOPKG_PKG_STATUS=START
+SYNOPKG_PKGVER=$(awk -F'"' '/^version=/ {print $2}' /fixture/INFO)
+export SYNOPKG_PKGVER SYNOPKG_PKG_STATUS=START
 export REQUEST_METHOD=POST SERVER_PROTOCOL=HTTP/1.1 HTTP_HOST=nas.test:5001 HTTPS=on
 export GATEWAY_INTERFACE=CGI/1.1 SERVER_PORT=5001 HTTP_ORIGIN=https://nas.test:5001
 export SCRIPT_NAME=/webman/3rdparty/SynoWG/index.cgi SERVER_NAME=nas.test REQUEST_URI=/webman/3rdparty/SynoWG/index.cgi

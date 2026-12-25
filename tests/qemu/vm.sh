@@ -114,6 +114,16 @@ if [[ $phase != native ]]; then
     if [[ $phase == installer ]];then
         install -m 0600 artifacts/SynoWG-install.sh "$rd/root/SynoWG-install.sh"
         install -m 0755 tests/qemu/installer.sh "$rd/lifecycle.sh"
+        # Exercise an in-place update from the exact previously shipped bundle.
+        previous=build/cache/SynoWG-install-1.0.0-0001.sh
+        previous_sha=de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3
+        if ! echo "$previous_sha  $previous" | sha256sum -c - >/dev/null 2>&1;then
+            curl -qfsS --retry 2 --max-time 120 -o "$previous.part" \
+                https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh
+            echo "$previous_sha  $previous.part" | sha256sum -c -
+            mv "$previous.part" "$previous"
+        fi
+        install -m 0600 "$previous" "$rd/root/previous.sh"
         # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
         sysroot=$sdk/usr/local/sysroot/usr
         cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"
@@ -125,7 +135,7 @@ if [[ $phase != native ]]; then
         bundle_hash=$(sha256sum artifacts/SynoWG-install.sh | cut -d' ' -f1)
         sed -nE '/^sudo .*curl .*SynoWG-install\.sh;/ {
             s|^sudo ||
-            s|https://raw\.githubusercontent\.com/sudogeeker/synology-wireguard-r1000/[a-f0-9]{40}/|https://installer.test/|
+            s#https://raw\.githubusercontent\.com/sudogeeker/synology-wireguard-r1000/([a-f0-9]{40}|installer)/#https://installer.test/#
             s/[a-f0-9]{64}/'"$bundle_hash"'/
             p
         }' README.md > "$rd/root/online.sh"

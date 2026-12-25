@@ -5,7 +5,8 @@
             "title": "SynoWG",
             "desc": "WireGuard",
             "icon": "images/icon_{0}.png",
-            "url": "3rdparty/SynoWG/index.cgi",
+            "url": "/webman/3rdparty/SynoWG/index.cgi",
+            "hidden": false,
             "allUsers": false
         }
     }

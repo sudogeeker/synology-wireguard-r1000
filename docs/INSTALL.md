@@ -7,12 +7,20 @@
 使用 DSM 管理員帳號 SSH 登入後，複製 README 頂端的一行指令執行。可從任何目錄啟動。首次安裝只需一次 `sudo` 授權，NAS 可匿名存取 GitHub 公開倉庫。Release 草稿的存取權限與這條指令分開。[複製一鍵安裝指令](../README.md#一鍵安裝)
 
 1. 指令使用 `curl` 經 HTTPS 從固定提交下載 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
-2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝、啟動。它會在 root 私有目錄驗證 helper 副本，再執行 `authorize` 和 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
-3. 看到「安裝及核心檢查完成」即可關閉 SSH，從 **DSM 主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
+2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝或原地更新 0001。它會在 root 私有目錄驗證 helper 副本，檢查桌面和 Web 入口，再執行 `authorize` 和 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
+3. 看到「安裝及核心檢查完成」即可關閉 SSH，重新整理已登入管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
+
+## 桌面入口檢查
+
+在已登入的 DSM 分頁保留協定、主機與連接埠，將路徑換成 `/webman/3rdparty/SynoWG/index.cgi`。使用主選單時搜尋 `SynoWG`，圖示為 WireGuard 官方紅龍。
+
+- `SPK=1.0.0-0002 desktop=linked http_access=ok` 表示 DSM 的連結正確，低權限 `http` 帳戶能夠讀取選單和圖示並執行 CGI。`menu_cache=registered` 表示已在快取讀到這個應用程式，`pending` 表示還沒讀到，`unknown` 表示未取得快取。
+- `loopback icon=200 cgi=403` 後面若有「已核對官方圖示，DSM 已執行 SynoWG CGI 並拒絕匿名請求」，表示圖示摘要正確且未登入者受到阻擋。實際管理權限由已登入的管理員開啟頁面時確認。
+- `desktop=404`、`desktop=server-error` 或 `desktop=icon-error` 會讓安裝器回傳失敗。若本機 HTTPS 受限，請用已登入的管理員核對入口。如仍有問題，提供含 `desktop=` 和 `loopback` 的診斷行即可。
 
 ## 離線安裝與獨立驗證
 
-若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh)
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh)
 
 若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
 
@@ -30,12 +38,12 @@ sudo /bin/sh -eu -c '
   trap "rm -rf $d" EXIT
   cp ./SynoWG-install.sh "$d/setup.sh"
   cd "$d"
-  echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  setup.sh" | sha256sum -c -
+  echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  setup.sh" | sha256sum -c -
   /bin/sh ./setup.sh
 '
 ```
 
-此版本的單檔安裝器晚於 SPK 加入草稿，有獨立的 `SynoWG-install.sh.sig`。安裝分支的 `SHA256SUMS` 涵蓋安裝器與對應原始碼，草稿附件中的清單涵蓋 SPK 和 helper。以下是選擇在套件中心手動安裝 SPK 時的程序。
+單檔安裝器有獨立的 `SynoWG-install.sh.sig`。安裝分支及 Release 草稿各自附上對應檔案的 `SHA256SUMS` 和簽章。以下為套件中心手動安裝程序。
 
 ## 手動安裝 SPK 與核對來源
 
@@ -47,7 +55,7 @@ sudo /bin/sh -eu -c '
 set -eu
 echo 'd49833bc08f95b00cfd9d5e22890d03b993e8c26be5ce9aa43ce4c5be23f6eb0  release.pub' | sha256sum -c -
 openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0001[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
+grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0002[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
 test "$(wc -l < selected.sha256)" -eq 4
 sha256sum -c selected.sha256
 cat authorize.sh
@@ -58,7 +66,7 @@ cat authorize.sh
 ## 手動安裝的一次性授權
 
 1. 先在測試 NAS 檢查「控制台 → 資訊中心」的機型與 DSM 完整版本。DS725+ 使用的 `r1000nk` 不相容。檢查 LAN 1 位址、預設閘道、DNS、QuickConnect 和其他套件連線，記錄基準。
-2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0001.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
+2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0002.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
 3. 從主選單開啟 **SynoWG**。首次畫面會顯示管理工具版本、來源、摘要、指令、寫入位置及撤銷方式。比對畫面上的 `synowg` 摘要與已驗證的 `SHA256SUMS`，並逐行比對 `authorize.sh`。
 4. 若從關閉 SSH 開始，由管理員在「控制台 → 終端機和 SNMP」暫時啟用 SSH。只在受信任的本地網路連線。用管理員帳戶進入 NAS 終端機，貼上**可信任電腦已驗證的 `authorize.sh` 全文**。`sudo` 直接在 NAS 終端機驗證。套件、瀏覽器與管理工具均不保存密碼。
 5. 指令會在 `/root` 建立私有暫存目錄，複製後重新驗證 helper，通過才執行 `authorize`。helper 從自身內嵌資產安裝 `wg`、`wg-quick` 和 `wireguard.ko`，檢查平台、核心、依賴及臨時原生介面，建立受 root 控制的服務與管理命令。同一版本可重跑。若出現摘要錯誤，停止並從獨立來源重新取得發行檔。

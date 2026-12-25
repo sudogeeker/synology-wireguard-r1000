@@ -6,7 +6,7 @@ SHELL := /bin/bash
 .PHONY: build test test-linux test-qemu test-e2e lab-kernel package release clean distclean verify-source
 
 GOFLAGS := -trimpath -buildvcs=false
-LDFLAGS := -s -w -buildid= -X main.version=$(VERSION)
+LDFLAGS := -s -w -buildid= -X main.version=$(HELPER_VERSION)
 NATIVE := build/out/wireguard.ko build/out/wg build/out/wg-quick build/out/synowg-app-priv
 
 build: $(NATIVE)
@@ -43,7 +43,7 @@ package: build
 	python3 scripts/package.py "$(VERSION)"
 
 release: build
-	python3 scripts/release.py "$(VERSION)" --key "$(SIGNING_KEY)"
+	python3 scripts/release.py "$(VERSION)" --helper-version "$(HELPER_VERSION)" --key "$(SIGNING_KEY)"
 
 clean:
 	rm -rf build/out build/stage artifacts

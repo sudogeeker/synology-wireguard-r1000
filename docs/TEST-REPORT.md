@@ -1,6 +1,15 @@
-# SynoWG 1.0.0-0001 測試報告
+# SynoWG 1.0.0-0002 測試報告
 
-2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**原生核心互通與隔離實驗室驗收通過。DS723+ 實機待驗。** 發行附件 `COMMIT` 提供精確來源提交，`SHA256SUMS.sig` 可驗證整份發行清單。
+2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**0002 的桌面修正已在隔離環境驗證，正式 DSM 的主選單和登入仍待實機確認。** 發行附件 `COMMIT` 提供精確來源提交，`SHA256SUMS.sig` 可驗證整份發行清單。
+
+## 0002 桌面入口與原地升級
+
+- 使用者回報 0001 在目標機型安裝、啟動及核心檢查成功，但主選單缺少圖示，管理頁出現 DSM 找不到頁面的訊息。實機上各目錄的權限尚無紀錄。
+- 在隔離環境重現同一組症狀。舊版封存省略目錄項目，使用 `umask 077` 解壓後，套件帳戶可以啟動，`http` 無法讀取 `ui/config`。新版封存明列目錄為 `0755`，安裝器只在呼叫套件管理器時採用 `umask 022`，管理服務和暫存目錄沿用私有權限。
+- `bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0002.spk` 在隔離檔案系統以 UID 102 執行 DSM 7.4 官方 Toolkit 的 `JSConfigParser`。成功讀取管理員選單項目、八種尺寸官方圖示與 `/webman/3rdparty/SynoWG/index.cgi`。將 UI 目錄改為 `0700` 後，解析結果中該項目消失。
+- `bash tests/qemu/suite.sh installer` 在重建的 90080 核心中用原始 0001 單檔安裝，再用 0002 更新。測試涵蓋更新失敗時恢復啟動、成功更新後管理服務 PID、授權程式、版本紀錄及加密隧道設定摘要一致。實際 HTTPS 回傳圖示 200 且內容一致，匿名請求收到 CGI 403，模擬管理員取得 SynoWG 頁面。套件管理、systemctl 和登入資料使用測試替身。
+- 對已安裝的測試客體另行模擬 Web 路徑 404 及 HTTP 200 回傳 HTML 錯誤頁冒充圖示。安裝器分別回傳 `desktop=404` 與 `desktop=icon-error`，結束碼非零，既有管理服務持續執行。
+- 本版 SPK 和安裝器更新，helper 版本沿用 `1.0.0-0001`。下方 Linux、完整 QEMU 與六輪開機結果來自 0001，兩版的原生工具、核心模組、管理程式和 CGI 逐位元組相同。
 
 ## 建置與來源
 
@@ -11,7 +20,8 @@
 
 | 發行檔案 | SHA-256 |
 | --- | --- |
-| `SynoWG-r1000-DSM7.4-1.0.0-0001.spk` | `5471ec3948f0771ae7a4d90476e1dda5eed5badf9a88ac9acf5c97e5ab83b1fb` |
+| `SynoWG-r1000-DSM7.4-1.0.0-0002.spk` | `b5a7ef4feff49590dc2bffb187fbe31ba276bc7db7b110b06c884eaf528d5e12` |
+| `SynoWG-install.sh` | `da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48` |
 | `wireguard.ko` | `c6e40e63a39b5c948620e21a93853158d2c0fe8071e8aa2ac6a4138e0d615b34` |
 | `synowg` | `fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1` |
 | `authorize.sh` | `f725a13615f37eb3028237fc79f25c8c9e362c038b42d345c2881d1af4bdda46` |
@@ -44,7 +54,7 @@ Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共�
 2. 同一測試磁碟連續兩次無人登入冷啟。每次先清除中繼對該 Peer 的舊狀態，再驗證新握手和獨立 Peer 到客體服務的 HTTPS。每輪上傳與下載各 65,536 B，兩端 SHA-256 相同。終止 helper 主程序後驗證 systemd 復原。
 3. GUI 關閉自啟再啟動，保留加密設定，沒有新握手或隧道服務。重開自啟並停用套件後再開機，保持停用。啟用套件後恢復服務，GUI 再次核對管理員登入、撤銷和清除。卸載後最後一次開機確認無特權入口。
 
-## 一行安裝及離線安裝器
+## 0001 一行安裝及離線安裝器紀錄
 
 2026-12-26 以未登入的 HTTPS 用戶端從公開倉庫的固定提交下載安裝器與簽章。HTTP 200，安裝器 3,366,545 bytes，SHA-256 為 `de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3`。Ed25519 驗簽成功。與本機簽署的單檔和 GitHub Actions 的建置結果逐位元組相同。[公開安裝檔與來源](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [安裝器 CI](https://github.com/sudogeeker/synology-wireguard-r1000/actions/runs/51844389250)
 
@@ -54,4 +64,4 @@ Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共�
 
 ## 待實機驗收
 
-Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。正式 DS723+ 的 DSM 7.4.1-90080 Update 2 核心、套件中心、主選單、權限與會話、真實重開機、官方手機用戶端、QuickConnect 和其他套件連線皆未實測。全程使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)
+Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。0002 在正式 DS723+ 的套件中心升級、主選單、權限與會話、實際握手及傳輸、重開機、官方手機用戶端、QuickConnect 和其他套件連線仍待實測。開發測試僅使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)

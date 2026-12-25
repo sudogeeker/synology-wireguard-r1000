@@ -49,6 +49,7 @@ jobs:
           node --check tests/browser/online.cjs
           make test
           make package
+          sudo bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-*.spk
       - name: Test real WireGuard peers in isolated namespaces
         run: make test-linux
       - name: Check archive digests

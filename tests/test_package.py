@@ -19,14 +19,20 @@ VERSION = sys.argv[1]
 
 def unpack(data, compression):
     result = {}
+    directories = {Path(".")}
     with tarfile.open(fileobj=BytesIO(data), mode=compression) as archive:
         for entry in archive:
             name = Path(entry.name)
             assert not name.is_absolute() and ".." not in name.parts
-            assert entry.name not in result
-            assert entry.isfile() and entry.uid == entry.gid == 0
-            assert entry.mode in (0o644, 0o755)
+            assert name.parent in directories, f"implicit directory for {name}"
+            assert entry.name not in result and name not in directories
+            assert entry.uid == entry.gid == 0
             assert entry.mtime == int(os.environ["SOURCE_DATE_EPOCH"])
+            if entry.isdir():
+                assert entry.mode == 0o755
+                directories.add(name)
+                continue
+            assert entry.isfile() and entry.mode in (0o644, 0o755)
             result[entry.name] = (archive.extractfile(entry).read(), entry.mode)
     return result
 
@@ -98,8 +104,10 @@ def check(tmp):
     payload = unpack(data, "r:xz")
     assert int(metadata["extractsize"]) == sum((len(v[0]) + 1023) // 1024 for v in payload.values())
     config = json.loads(payload["ui/config"][0])[".url"][metadata["dsmappname"]]
-    assert config["allUsers"] is False and config["url"] == "3rdparty/SynoWG/index.cgi"
-    for size in (16, 24, 32, 48, 64, 72, 256):
+    assert metadata["dsmapplaunchname"] == metadata["dsmappname"]
+    assert config["allUsers"] is False and config["hidden"] is False
+    assert config["type"] == "url" and config["url"] == "/webman/3rdparty/SynoWG/index.cgi"
+    for size in (16, 24, 32, 48, 64, 72, 128, 256):
         icon = payload["ui/" + config["icon"].format(size)][0]
         assert icon[:8] == b"\x89PNG\r\n\x1a\n"
         assert int.from_bytes(icon[16:20], "big") == int.from_bytes(icon[20:24], "big") == size
@@ -115,6 +123,7 @@ def check(tmp):
     assert base64.decodebytes(bundle) == first
     assert f"version={VERSION}\n".encode() in header
     assert f"{digest}  synowg\n".encode() in header
+    assert sha256(payload["ui/images/icon_64.png"][0]).hexdigest().encode() in header
     assert f"{sha256(first).hexdigest()}  SynoWG-r1000-DSM7.4-{VERSION}.spk\n".encode() in header
     subprocess.run(["sh", "-n"], input=header, check=True)
     assert digest.encode() in payload["ui/index.cgi"][0]

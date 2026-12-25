@@ -22,6 +22,16 @@ EPOCH = int(os.environ["SOURCE_DATE_EPOCH"])
 def archive(entries, mode):
     buffer = BytesIO()
     with tarfile.open(fileobj=buffer, mode=mode, format=tarfile.USTAR_FORMAT) as tar:
+        # Match Synology's packer. Implicit parents inherit the installer's
+        # umask, which can prevent DSM's http account from reading ui/config.
+        parents = {parent for path in entries for parent in Path(path).parents if parent != Path(".")}
+        for parent in sorted(parents):
+            info = tarfile.TarInfo(parent.as_posix() + "/")
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            info.mtime = EPOCH
+            info.uname = info.gname = "root"
+            tar.addfile(info)
         for name, (data, permissions) in sorted(entries.items()):
             if isinstance(data, Path):
                 data = data.read_bytes()
@@ -48,7 +58,7 @@ def make_spk(version):
         "licenses/GPL-2.0": (OUT / "GPL-2.0", 0o644),
         "licenses/GO-LICENSE": (PKG / "GO-LICENSE", 0o644),
     }
-    for size in (16, 24, 32, 48, 64, 72, 256):
+    for size in (16, 24, 32, 48, 64, 72, 128, 256):
         files[f"ui/images/icon_{size}.png"] = (PKG / f"icons/{size}.png", 0o644)
     payload = archive(files, "w:xz")
     size = sum((path.stat().st_size + 1023) // 1024 for path, _ in files.values())

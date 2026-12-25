@@ -4,19 +4,19 @@
 
 在 **Synology DS723+** 上用 Linux 核心執行 WireGuard，從 DSM 主選單或 `synowg` 管理多條隧道。預設由 NAS 主動連到既有公網 WireGuard 伺服器。NAS 沿用 DSM 的預設閘道及 DNS，只加入經核對的分流路由。選用的 IPv4 Gateway 可將指定來源轉送至直連 LAN，並選擇是否做 NAT。
 
-**1.0.0-0001 為實驗室驗收版。** 已用隔離 Linux 網路及 Synology 90080 GPL 原始碼重建的核心驗證原生模組、握手、資料傳輸和重啟流程。DS723+、正式 DSM 套件中心、登入與應用權限、官方手機用戶端和 QuickConnect 尚待實機驗收。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
+**1.0.0-0002 修正 DSM 主選單圖示和管理頁入口。** 已用 DSM 7.4 Toolkit 的桌面解析器及隔離的 Synology 90080 GPL 核心驗證圖示、CGI 和原地升級。正式 DS723+ 上的新版主選單、管理員登入、實際隧道及重啟仍待實機驗收。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
 
 ## 一鍵安裝
 
-用 DSM 管理員帳號 SSH 登入 DS723+，貼上這一行並按 Enter。若 `sudo` 提示密碼，輸入該管理員的密碼。
+**新安裝和從 0001 更新都用同一行。** 用 DSM 管理員帳號從 LAN 透過 SSH 登入 DS723+，貼上這一行並按 Enter。若 `sudo` 提示密碼，輸入該管理員的密碼。更新時套件會短暫停用，保留現有授權和加密設定。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh; echo "de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3  $f" | sha256sum -c -; /bin/sh "$f"'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  $f" | sha256sum -c -; /bin/sh "$f"'
 ```
 
-可從任意目錄執行。NAS 會經 HTTPS 從 `raw.githubusercontent.com` 匿名下載固定版本、核對 SHA-256、安裝並啟動 SPK、授權本機 root 管理服務、載入模組及測試臨時介面。看到「安裝及核心檢查完成」後即可關閉 SSH，在 **DSM 主選單 → SynoWG** 設定隧道。首次握手及服務測試通過後，可自行啟用開機自啟。
+NAS 會經 HTTPS 匿名下載、核對 SHA-256、安裝或更新 SPK，檢查 DSM 桌面連結、Web 帳戶權限、圖示及管理頁，再核對本機 root 管理服務與核心介面。這版會顯示 `SPK=1.0.0-0002` 和 `helper=1.0.0-0001`。看到「安裝及核心檢查完成」後重新整理管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 開啟。也可在同一個 DSM 網址和連接埠使用完整路徑 `/webman/3rdparty/SynoWG/index.cgi`。[入口診斷](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 

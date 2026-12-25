@@ -5,7 +5,7 @@
 | 範圍 | 本專案做法 | 實驗室驗證邊界 |
 | --- | --- | --- |
 | 套件權限 | `conf/privilege` 的 `defaults.run-as` 固定為 `package`。七個套件腳本都使用套件帳戶。`conf/resource` 是空物件。 | 測試用低權限 UID 執行實際 SPK 腳本。DSM 是否接受安裝及其 ACL 需實機驗證。 |
-| 介面入口 | `INFO` 設定 `dsmuidir="ui"` 及 `dsmappname="org.sudogeeker.SynoWG"`。桌面設定以 `.url` 註冊，`allUsers=false`。 | 驗證 SPK 內的註冊資料和圖示。DSM 主選單、套件中心「開啟」及應用程式權限呈現待驗。 |
+| 介面入口 | `INFO` 使用 `dsmuidir="ui"`，`dsmappname` 與 `dsmapplaunchname` 指向 `org.sudogeeker.SynoWG`。`.url` 註冊同站的 `/webman/3rdparty/SynoWG/index.cgi`，`allUsers=false`。 | 在隔離目錄以低權限執行 DSM 7.4 SDK 的 `JSConfigParser`，檢查選單、CGI 和八種圖示。正式 DSM 選單、套件中心「開啟」及應用程式權限呈現待驗。 |
 | 使用者認證 | 每個 CGI 請求使用 DSM `/usr/syno/synoman/webman/modules/authenticate.cgi`，再核對 `administrators` 與應用程式權限。 | 實驗室使用測試登入者、合成的權限資料及官方 7.4 SDK 讀取函式。正式 DSM 工作階段、Cookie、ACL 註冊及不同登入來源待驗。 |
 | 啟停 | 套件中心呼叫 `start-stop-status`。應用狀態包含當次開機 ID。管理工具另外查詢 `pkgctl-SynoWG.service` 與套件實體是否存在。 | 套件啟停腳本為實際發行版本。實驗室分別使用 systemctl 替身和 Debian systemd 搭配模擬套件單元。正式 DSM 的 unit 名稱、狀態、順序與停機期限待驗。 |
 
