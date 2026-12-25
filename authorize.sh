@@ -8,7 +8,7 @@ cd "$d"
 src=/var/packages/SynoWG/target/bin/synowg
 test -f "$src" && test ! -L "$src" || exit 1
 cp "$src" synowg
-echo "fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1  synowg" | sha256sum -c -
+echo "a88ac4b86f87ad68922bda8d4b811788118654a3fa78317a49c396d52df24be6  synowg" | sha256sum -c -
 chmod 0700 synowg
 ./synowg authorize
 SYNOWG
