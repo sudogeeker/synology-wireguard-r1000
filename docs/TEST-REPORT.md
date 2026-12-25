@@ -9,6 +9,7 @@
 - `bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0002.spk` 在隔離檔案系統以 UID 102 執行 DSM 7.4 官方 Toolkit 的 `JSConfigParser`。成功讀取管理員選單項目、八種尺寸官方圖示與 `/webman/3rdparty/SynoWG/index.cgi`。將 UI 目錄改為 `0700` 後，解析結果中該項目消失。
 - `bash tests/qemu/suite.sh installer` 在重建的 90080 核心中用原始 0001 單檔安裝，再用 0002 更新。測試涵蓋更新失敗時恢復啟動、成功更新後管理服務 PID、授權程式、版本紀錄及加密隧道設定摘要一致。實際 HTTPS 回傳圖示 200 且內容一致，匿名請求收到 CGI 403，模擬管理員取得 SynoWG 頁面。套件管理、systemctl 和登入資料使用測試替身。
 - 對已安裝的測試客體另行模擬 Web 路徑 404 及 HTTP 200 回傳 HTML 錯誤頁冒充圖示。安裝器分別回傳 `desktop=404` 與 `desktop=icon-error`，結束碼非零，既有管理服務持續執行。
+- 已透過匿名 HTTPS 重新下載公開的 0002 安裝器（3,384,193 bytes）、SPK（2,498,560 bytes）、摘要清單和簽章。各檔案 HTTP 200，安裝器和清單通過 Ed25519 驗簽，安裝器及 SPK 與本機建置檔逐位元組相同。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01)
 - 本版 SPK 和安裝器更新，helper 版本沿用 `1.0.0-0001`。下方 Linux、完整 QEMU 與六輪開機結果來自 0001，兩版的原生工具、核心模組、管理程式和 CGI 逐位元組相同。
 
 ## 建置與來源

@@ -20,7 +20,7 @@
 
 ## 離線安裝與獨立驗證
 
-若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh)
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/22318bb77cae71367dcfd5fb7652aa87c169bb01/SynoWG-install.sh)
 
 若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
 

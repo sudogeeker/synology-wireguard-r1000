@@ -11,12 +11,12 @@
 **新安裝和從 0001 更新都用同一行。** 用 DSM 管理員帳號從 LAN 透過 SSH 登入 DS723+，貼上這一行並按 Enter。若 `sudo` 提示密碼，輸入該管理員的密碼。更新時套件會短暫停用，保留現有授權和加密設定。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  $f" | sha256sum -c -; /bin/sh "$f"'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/22318bb77cae71367dcfd5fb7652aa87c169bb01/SynoWG-install.sh; echo "da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48  $f" | sha256sum -c -; /bin/sh "$f"'
 ```
 
 NAS 會經 HTTPS 匿名下載、核對 SHA-256、安裝或更新 SPK，檢查 DSM 桌面連結、Web 帳戶權限、圖示及管理頁，再核對本機 root 管理服務與核心介面。這版會顯示 `SPK=1.0.0-0002` 和 `helper=1.0.0-0001`。看到「安裝及核心檢查完成」後重新整理管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 開啟。也可在同一個 DSM 網址和連接埠使用完整路徑 `/webman/3rdparty/SynoWG/index.cgi`。[入口診斷](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 
