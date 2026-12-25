@@ -1,6 +1,42 @@
-# SynoWG 1.0.0-0002 測試報告
+# SynoWG 1.0.0-0003 管理頁診斷測試報告
 
-2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**0002 的桌面修正已在隔離環境驗證，正式 DSM 的主選單和登入仍待實機確認。** 發行附件 `COMMIT` 提供精確來源提交，`SHA256SUMS.sig` 可驗證整份發行清單。
+2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**0002 的實機管理員首頁失敗原因尚未確定。0003 僅完成隔離驗證。** 發行附件 `COMMIT` 提供精確來源提交，`SHA256SUMS.sig` 可驗證整份發行清單。
+
+## 使用者提供的 0002 實機結果
+
+套件版本已從 DSM 核對，原始碼參照 `61cd63b`，現場三支程式的摘要尚未比對。套件中心與記錄中心顯示更新和啟動成功。管理員從主選單與套件中心開啟 `/webman/3rdparty/SynoWG/index.cgi` 都看到 DSM 通用錯誤頁，兩次請求的 HTTP 狀態未知。另一次匿名請求得到 PNG 200 及管理頁 HTML 403。Web 目錄連結及 http 執行權限檢查通過。
+
+控制台未列出該應用程式，資料庫內規則數為零。只有已驗證管理員且 SDK 查詢成功才適用零規則的預設權限。synoscgi 父程序的身分不足以推定 CGI 執行身分。`scgi_intercept_errors on` 可讓多種狀態顯示相同的錯誤頁。[對照版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/61cd63b563447b5bbea18d632ad43795a989e38f) · [nginx SCGI](https://nginx.org/en/docs/http/ngx_http_scgi_module.html#scgi_intercept_errors) · [error_page](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page)
+
+## 0003 隔離驗證
+
+執行 `bash tests/qemu/suite.sh installer gui upgrade`。使用 Synology 90080 GPL 核心的無網卡 QEMU 客體。真實 nginx 1.22.1 在客體 loopback 提供 HTTPS，開啟 SCGI 錯誤攔截，403 及 404 共用同一份 HTML。SCGI 轉送程式以 UID 102 執行實際 SPK 的 `index.cgi`。套件管理、systemctl、synoscgi、DSM 登入與權限資料採用替身，權限查詢使用官方 SDK 函式。[客體腳本](../tests/qemu/installer.sh) · [SCGI 測試程式](../tests/qemu/scgi/main.go)
+
+| 檢查 | 客體結果 |
+| --- | --- |
+| 匿名首頁 | 圖示 200，匿名管理頁 403 且為通用 HTML。安裝器標為 `anonymous=denied cgi_execution=unverified admin_home=unverified admin_status=unverified`。另啟本機觀察器後取得 `env_cookie=1`。 |
+| 管理員與零規則 | 合成管理員取得首頁，隨後同源 status POST 取得 `ok=true`、`installed=true`。本機依次觀察到 `cgi_enter=1`、`home=200`、`status=200`。 |
+| 非管理員、逾期會話 | 取得相同通用 403 頁。本機分別顯示 `not_admin=3`、`dsm_exit=1`。 |
+| DSM 驗證錯誤 | 執行檔缺失、空輸出、非零結束、格式錯誤及未知帳戶分別得到 `dsm_exec=2`、`dsm_empty=0`、`dsm_exit=12`、`dsm_output=1`、`account_lookup=4`。 |
+| 應用程式權限 | SDK 無法列出規則、明確拒絕、程式缺失分別得到 `acl_query=2`、`acl_denied=1`、`acl_exec=2`，三者都拒絕存取。 |
+| 執行身分與環境 | 在客體直接啟動 CGI 的拒絕測試分辨 `uid_root=0`、`cgi_io=1`、`env_remote=1`、`env_server=1`、`env_port=1`。跨來源 POST 為 `origin=403`。 |
+| 診斷通道 | 拒絕同時啟動第二個觀察器。成功、失敗、TERM 中斷均移除短時 socket。輸出檢查通過，未出現合成帳戶、Cookie、請求標頭、來源位址、驗證原始錯誤或輸出。 |
+| 更新與重跑 | 從原版 0001 安裝，更新到 0002，修改 CGI 的負向測試在停套件前遭拒。還原後執行固定摘要單行診斷指令，升至 0003。重跑跳過安裝，管理服務 PID、原有 0001 授權程式、版本紀錄及加密設定摘要一致。 |
+| GUI 與管理工具 | Chromium 156 經隔離虛擬序列埠操作三語 CGI、建立及驗證隧道、加密備份、還原與會話過期。核心握手、雙向資料及經中繼存取 NAS 測試站通過。未驗證或過舊更新遭拒，簽署更新啟動失敗會回滾。 |
+
+`make verify-source`、`make test`、Go race、ShellCheck、JavaScript 語法檢查與官方 `JSConfigParser` 的八種圖示檢查通過。一般 Linux 隔離命名空間驗證雙向傳輸 RX 476 B、TX 564 B、Gateway、轉送原值 0 與 1、非本套件介面與路由保護。[操作方式](BUILD.md#隔離測試)
+
+| 0003 發行檔與 SPK 內容 | SHA-256 |
+| --- | --- |
+| `SynoWG-r1000-DSM7.4-1.0.0-0003.spk` | `6b7ec5b4f3dc4c9f9186f57ca0380aaefd325bdfb4fd23a7368f3b76f75caaaa` |
+| `SynoWG-install.sh` | `a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1` |
+| `ui/index.cgi` | `a561dc2fd86e28426a4d90559862d36f2b8d5dfc22ca922cadd9b3dfb24ff6a9` |
+| `bin/synowg-app-priv` | `75d4fb8031a00275cd0591c187a2a45d5a957e8993d4fa96b4857e0086e2a8f1` |
+| `bin/synowg` | `a88ac4b86f87ad68922bda8d4b811788118654a3fa78317a49c396d52df24be6` |
+
+## 歷史驗收範圍
+
+以下為 0001 和 0002 的紀錄。0003 的 `wireguard.ko`、`wg` 及 `wg-quick` 與這兩版逐位元組相同。0003 更新了 CGI、權限檢查與管理程式，實際重跑的項目列在上節。
 
 ## 0002 桌面入口與原地升級
 
@@ -12,7 +48,7 @@
 - 已透過匿名 HTTPS 重新下載公開的 0002 安裝器（3,384,193 bytes）、SPK（2,498,560 bytes）、摘要清單和簽章。各檔案 HTTP 200，安裝器和清單通過 Ed25519 驗簽，安裝器及 SPK 與本機建置檔逐位元組相同。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/22318bb77cae71367dcfd5fb7652aa87c169bb01)
 - 本版 SPK 和安裝器更新，helper 版本沿用 `1.0.0-0001`。下方 Linux、完整 QEMU 與六輪開機結果來自 0001，兩版的原生工具、核心模組、管理程式和 CGI 逐位元組相同。
 
-## 建置與來源
+## 0002 建置與來源
 
 - Synology 官方 DSM 7.4 r1000 Toolkit 90074，GCC 12.2.0。`wireguard.ko` 1.0.20220627，`4.4.302+ SMP mod_unload`，srcversion `1DC467EAB90EA95663D913A`。`wg`、Linux `wg-quick` 1.0.20260223。管理工具及 CGI 使用 Go 1.26.12。
 - `make verify-source` 核對固定摘要、兩個 WireGuard tag 的簽章、commit 和完整原始碼。Toolkit 核心配置與 90080 GPL 的 `synoconfigs/r1000` 逐位元組相同。檢查 ELF 架構、輸出符號、依賴及 userspace fallback 路徑。[版本與來源](BUILD.md)
@@ -65,4 +101,4 @@ Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共�
 
 ## 待實機驗收
 
-Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。0002 在正式 DS723+ 的套件中心升級、主選單、權限與會話、實際握手及傳輸、重開機、官方手機用戶端、QuickConnect 和其他套件連線仍待實測。開發測試僅使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)
+Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。0003 的正式 DSM 安裝、synoscgi 身分、匿名與非管理員拒絕、管理員首頁與狀態、實際握手及傳輸、重開機、官方手機用戶端、QuickConnect 和其他套件連線仍待實測。開發測試僅使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)

@@ -90,7 +90,10 @@ def installer(version, spk, helper_digest):
     payload = spk.read_bytes()
     manifest = (f"bundled=yes\ncat > SHA256SUMS <<'DIGESTS'\n"
                 f"{sha256(payload).hexdigest()}  {spk.name}\n"
-                f"{helper_digest}  synowg\nDIGESTS\n")
+                f"{helper_digest}  synowg\n"
+                f"{sha256((OUT / 'index.cgi').read_bytes()).hexdigest()}  index.cgi\n"
+                f"{sha256((OUT / 'synowg-app-priv').read_bytes()).hexdigest()}  synowg-app-priv\n"
+                "DIGESTS\n")
     header = template.replace("bundled=no\n", manifest).rstrip() + "\n__SYNOWG_SPK__\n"
     return header.encode() + base64.encodebytes(payload)
 

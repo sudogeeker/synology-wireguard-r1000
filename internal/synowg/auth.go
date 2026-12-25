@@ -57,19 +57,33 @@ func (s *Session) SameOrigin() bool {
 	return origin.Scheme == scheme && strings.EqualFold(origin.Host, s.Host)
 }
 
-func (s *Session) env() ([]string, error) {
-	if s == nil || s.Cookie == "" || len(s.Cookie) > 8192 || len(s.Agent) > 1024 || len(s.Host) > 255 ||
-		strings.ContainsAny(s.Cookie+s.Agent+s.Host, "\r\n\x00") {
-		return nil, errors.New("invalid DSM request")
+// Keep all diagnostics independent of request data, account names and error text.
+type authFailure struct {
+	stage WebStage
+	code  int
+}
+
+func (s *Session) env() ([]string, *authFailure) {
+	if s == nil || s.Cookie == "" {
+		return nil, &authFailure{webCookie, 1}
+	}
+	if len(s.Cookie) > 8192 || strings.ContainsAny(s.Cookie, "\r\n\x00") {
+		return nil, &authFailure{webCookie, 2}
+	}
+	if len(s.Agent) > 1024 || strings.ContainsAny(s.Agent, "\r\n\x00") {
+		return nil, &authFailure{webAgent, 2}
+	}
+	if len(s.Host) > 255 || strings.ContainsAny(s.Host, "\r\n\x00") {
+		return nil, &authFailure{webHost, 2}
 	}
 	if ip, err := netip.ParseAddr(s.Remote); err != nil || ip.Zone() != "" {
-		return nil, errors.New("invalid remote address")
+		return nil, invalidField(webRemote, s.Remote)
 	}
 	if _, err := netip.ParseAddr(s.Server); err != nil {
-		return nil, errors.New("invalid server address")
+		return nil, invalidField(webServer, s.Server)
 	}
 	if _, err := number(s.Port, 1, 65535); err != nil {
-		return nil, errors.New("invalid port")
+		return nil, invalidField(webPort, s.Port)
 	}
 	scheme, tls := "http", "off"
 	if s.HTTPS {
@@ -83,11 +97,32 @@ func (s *Session) env() ([]string, error) {
 	}, nil
 }
 
-func authenticate(s *Session, cred *syscall.Credential, bin string) (string, error) {
-	deny := errors.New("DSM administrator session required")
-	env, err := s.env()
-	if err != nil {
-		return "", deny
+func invalidField(stage WebStage, value string) *authFailure {
+	if value == "" {
+		return &authFailure{stage, 1}
+	}
+	return &authFailure{stage, 2}
+}
+
+func commandFailure(ctx context.Context, err error, launch, exit WebStage) *authFailure {
+	if ctx.Err() != nil {
+		return &authFailure{launch, int(syscall.ETIMEDOUT)}
+	}
+	var status *exec.ExitError
+	if errors.As(err, &status) {
+		return &authFailure{exit, status.ExitCode()}
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return &authFailure{launch, int(errno)}
+	}
+	return &authFailure{launch, -1}
+}
+
+func authenticate(s *Session, cred *syscall.Credential, bin string) (string, *authFailure) {
+	env, failure := s.env()
+	if failure != nil {
+		return "", failure
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -96,10 +131,18 @@ func authenticate(s *Session, cred *syscall.Credential, bin string) (string, err
 	if cred != nil {
 		check.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	}
-	out, err := check.Output()
-	user := strings.TrimSpace(string(out))
-	if err != nil || user == "" || len(user) > 256 || strings.HasPrefix(user, "-") || strings.ContainsAny(user, "\x00\r\n") {
-		return "", deny
+	var output strings.Builder
+	check.Stdout = &output
+	// Run discards stderr. Output would retain it on an ExitError.
+	if err := check.Run(); err != nil {
+		return "", commandFailure(ctx, err, webDSMExec, webDSMExit)
+	}
+	user := strings.TrimSpace(output.String())
+	if user == "" {
+		return "", &authFailure{webDSMEmpty, 0}
+	}
+	if len(user) > 256 || strings.HasPrefix(user, "-") || strings.ContainsAny(user, "\x00\r\n") {
+		return "", &authFailure{webDSMOutput, 1}
 	}
 	// The SDK checker resolves the administrator group and this application's
 	// effective DSM ACL. The helper uses its own root-controlled executable.
@@ -107,20 +150,43 @@ func authenticate(s *Session, cred *syscall.Credential, bin string) (string, err
 	privilege := exec.CommandContext(ctx, filepath.Join(bin, "synowg-app-priv"), user, remote.Unmap().String())
 	privilege.Env = []string{"PATH=" + systemPath, "LC_ALL=C"}
 	privilege.SysProcAttr = check.SysProcAttr
-	if err = privilege.Run(); err != nil {
-		return "", deny
+	if err := privilege.Run(); err != nil {
+		failure := commandFailure(ctx, err, webACLExec, webACLExit)
+		if failure.stage == webACLExit {
+			// See the fixed exit codes in tools/synowg-app-priv.c.
+			switch failure.code {
+			case 1:
+				failure.stage = webACLDenied
+			case 2, 7, 8:
+				failure.stage = webACLQuery
+			case 3:
+				failure.stage = webNotAdmin
+			case 4, 5, 6:
+				failure.stage = webAccount
+			}
+		}
+		return "", failure
 	}
 	return user, nil
 }
 
 // A package CGI checks DSM access even when the administrator has not installed the helper yet.
 func AuthenticateCGI(s *Session) bool {
-	path, err := os.Executable()
-	if err != nil || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
+		webRoot.Report(0)
 		return false
 	}
-	_, err = authenticate(s, nil, filepath.Join(filepath.Dir(path), "..", "bin"))
-	return err == nil
+	path, err := os.Executable()
+	if err != nil {
+		webExecutable.Report(1)
+		return false
+	}
+	_, failure := authenticate(s, nil, filepath.Join(filepath.Dir(path), "..", "bin"))
+	if failure != nil {
+		failure.stage.Report(failure.code)
+		return false
+	}
+	return true
 }
 
 func account(user string) (uint32, bool) {

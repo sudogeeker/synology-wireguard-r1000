@@ -4,8 +4,8 @@
 
 | 範圍 | 本專案做法 | 實驗室驗證邊界 |
 | --- | --- | --- |
-| 套件權限 | `conf/privilege` 的 `defaults.run-as` 固定為 `package`。七個套件腳本都使用套件帳戶。`conf/resource` 是空物件。 | 測試用低權限 UID 執行實際 SPK 腳本。DSM 是否接受安裝及其 ACL 需實機驗證。 |
-| 介面入口 | `INFO` 使用 `dsmuidir="ui"`，`dsmappname` 與 `dsmapplaunchname` 指向 `org.sudogeeker.SynoWG`。`.url` 註冊同站的 `/webman/3rdparty/SynoWG/index.cgi`，`allUsers=false`。 | 在隔離目錄以低權限執行 DSM 7.4 SDK 的 `JSConfigParser`，檢查選單、CGI 和八種圖示。正式 DSM 選單、套件中心「開啟」及應用程式權限呈現待驗。 |
+| 套件權限 | `conf/privilege` 的 `defaults.run-as` 固定為 `package`。七個套件腳本都使用套件帳戶。`conf/resource` 是空物件。 | 測試用低權限 UID 執行實際 SPK 腳本。使用者已回報 0002 升級及啟動成功，實際 CGI 身分待驗。 |
+| 介面入口 | `INFO` 使用 `dsmuidir="ui"`，`dsmappname` 與 `dsmapplaunchname` 指向 `org.sudogeeker.SynoWG`。`.url` 註冊同站的 `/webman/3rdparty/SynoWG/index.cgi`，`allUsers=false`。 | 在隔離目錄以低權限執行 DSM 7.4 SDK 的 `JSConfigParser`，檢查選單、CGI 和八種圖示。0002 實機回報兩個入口都指向預期網址，控制台未列出該應用程式，首頁遭遇通用錯誤頁。 |
 | 使用者認證 | 每個 CGI 請求使用 DSM `/usr/syno/synoman/webman/modules/authenticate.cgi`，再核對 `administrators` 與應用程式權限。 | 實驗室使用測試登入者、合成的權限資料及官方 7.4 SDK 讀取函式。正式 DSM 工作階段、Cookie、ACL 註冊及不同登入來源待驗。 |
 | 啟停 | 套件中心呼叫 `start-stop-status`。應用狀態包含當次開機 ID。管理工具另外查詢 `pkgctl-SynoWG.service` 與套件實體是否存在。 | 套件啟停腳本為實際發行版本。實驗室分別使用 systemctl 替身和 Debian systemd 搭配模擬套件單元。正式 DSM 的 unit 名稱、狀態、順序與停機期限待驗。 |
 
@@ -16,6 +16,12 @@ Synology 的正式規範要求低權限套件並提供資源工作者。已查�
 - 桌面與會話。[Desktop Application](https://help.synology.com/developer-guide/integrate_dsm/desktopapp.html) · [Application Config](https://help.synology.com/developer-guide/integrate_dsm/config.html) · [Application Authentication](https://help.synology.com/developer-guide/integrate_dsm/web_authentication.html)
 
 `allUsers=false` 控制桌面選單的管理員可見性。`authenticate.cgi` 提供已登入的帳戶名稱。[權限查詢程式](../tools/synowg-app-priv.c) 透過系統帳戶資料庫核對 `administrators` 群組與 DSM SDK 定義的 GID，然後用官方 7.4 toolkit 中 `synosdk/appprivilege.h` 的 `SLIBAppPrivRuleListByApp` 查詢固定應用程式名稱。只有成功查詢且此應用完全沒有規則時，使用預設的僅管理員政策。有規則時，`SLIBAppPrivUidPrivGet` 依登入者 UID、所有群組和來源 IP 判定權限。即使 DSM 授予普通使用者應用程式權限，仍須符合管理員條件。資料庫無法讀取、帳戶或群組不明、SDK 載入或查詢失敗都會拒絕。發行程式只查詢，權限由 DSM 管理。
+
+## 管理頁本機診斷
+
+測試版的診斷由管理員在本機明確啟動，最長 90 秒。觀察器以 root 持有的程式執行，使用獨立的 Unix socket `/run/synowg-web-check.sock`。CGI 核對觀察器 UID 為 0。觀察器用 `SO_PEERCRED` 核對來源，只接受 root、system、http 或 SynoWG 帳戶，並比對 `/proc/<pid>/exe` 與已安裝 CGI 的檔案身分。此清單只適用於傳送診斷事件，root 執行 CGI 仍會被拒絕。管理服務另行核對自己的呼叫端及 DSM 權限。
+
+事件長度固定三個位元組，包含一個階段代碼與一個帶正負號的 16 位元數值。顯示文字來自觀察器內建清單。驗證程式的錯誤輸出直接丟棄，帳戶、網址、位址、Cookie、請求、金鑰及原始錯誤都不進入診斷資料。這些事件只供本機終端機查看，無持久日誌、網路監聽埠或管理動作。觀察器正常結束、逾時或接到 INT、TERM、HUP 時會關閉並移除 socket。各事件之間不傳遞身分識別資訊，請逐一測試。[結果代碼](INSTALL.md#0003-管理頁診斷)
 
 ## 管理員額外授權的部分
 

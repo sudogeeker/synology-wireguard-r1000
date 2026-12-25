@@ -31,6 +31,7 @@ synowg remove NAME --purge
 synowg upgrade FILE.swu | helper-rollback
 synowg revoke [--purge]
 synowg authorize
+synowg web-check
 Use "-" to read a configuration from stdin. Export omits all secrets.`
 
 func readFile(path string, limit int64, private bool) ([]byte, error) {
@@ -286,6 +287,8 @@ func main() {
 		fmt.Println(usage)
 	case len(args) == 1 && args[0] == "--version":
 		fmt.Println(version)
+	case len(args) == 1 && args[0] == "web-check":
+		err = wg.WatchWeb()
 	case len(args) == 1 && args[0] == "authorize":
 		err = inst.Authorize()
 		if err == nil {

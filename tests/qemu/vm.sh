@@ -32,7 +32,9 @@ fetch tests/qemu/debs.lock
 if [[ $phase == interop ]];then
     fetch tests/e2e/debs.lock
 elif [[ $phase == installer ]];then
-    fetch <(awk '$2 ~ /\/(lighttpd(-mod-openssl)?|lib(nettle8|ssl3|xxhash0))_/ {print}' tests/e2e/debs.lock)
+    fetch <(awk '$2 ~ /\/libssl3_/ {print}' tests/e2e/debs.lock)
+    fetch tests/qemu/nginx.lock
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$rd/test-scgi" ./tests/qemu/scgi
 fi
 rm -rf "${rd:?}/usr/share"
 cp "$sdk/usr/bin/"{ip,bash,nsenter,unshare,flock} "$rd/usr/bin/"
@@ -115,15 +117,18 @@ if [[ $phase != native ]]; then
         install -m 0600 artifacts/SynoWG-install.sh "$rd/root/SynoWG-install.sh"
         install -m 0755 tests/qemu/installer.sh "$rd/lifecycle.sh"
         # Exercise an in-place update from the exact previously shipped bundle.
-        previous=build/cache/SynoWG-install-1.0.0-0001.sh
-        previous_sha=de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3
-        if ! echo "$previous_sha  $previous" | sha256sum -c - >/dev/null 2>&1;then
-            curl -qfsS --retry 2 --max-time 120 -o "$previous.part" \
-                https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/2c4f1c9ac51304e379b8160e4c29bc0d21e1038f/SynoWG-install.sh
-            echo "$previous_sha  $previous.part" | sha256sum -c -
-            mv "$previous.part" "$previous"
-        fi
-        install -m 0600 "$previous" "$rd/root/previous.sh"
+        previous() {
+            local file="build/cache/SynoWG-install-1.0.0-$1.sh"
+            if ! echo "$3  $file" | sha256sum -c - >/dev/null 2>&1;then
+                curl -qfsS --retry 2 --max-time 120 -o "$file.part" \
+                    "https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/$2/SynoWG-install.sh"
+                echo "$3  $file.part" | sha256sum -c -
+                mv "$file.part" "$file"
+            fi
+            install -m 0600 "$file" "$rd/root/$1.sh"
+        }
+        previous 0001 2c4f1c9ac51304e379b8160e4c29bc0d21e1038f de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3
+        previous 0002 22318bb77cae71367dcfd5fb7652aa87c169bb01 da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48
         # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
         sysroot=$sdk/usr/local/sysroot/usr
         cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"
@@ -141,6 +146,8 @@ if [[ $phase != native ]]; then
         }' README.md > "$rd/root/online.sh"
         [[ $(wc -l < "$rd/root/online.sh") == 1 ]]
         grep -qF 'https://installer.test/SynoWG-install.sh' "$rd/root/online.sh"
+        sed -E 's|/bin/sh "[^"]+"|& --diagnose|' "$rd/root/online.sh" > "$rd/root/online-diagnose.sh"
+        grep -qF -- ' --diagnose' "$rd/root/online-diagnose.sh"
     elif [[ $phase == upgrade ]];then
         SOURCE_DATE_EPOCH=$(awk '/^export SOURCE_DATE_EPOCH/{print $4}' build/versions.mk)
         export SOURCE_DATE_EPOCH

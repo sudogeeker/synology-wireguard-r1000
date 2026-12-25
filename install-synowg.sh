@@ -6,7 +6,12 @@ export PATH
 umask 077
 fail() { echo "SynoWG：$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail '請使用 sudo /bin/sh install-synowg.sh'
-version=1.0.0-0002
+version=1.0.0-0003
+diagnose=no
+if [ "$#" -gt 0 ]; then
+    if [ "$#" -ne 1 ] || [ "$1" != --diagnose ]; then fail '僅接受 --diagnose'; fi
+    diagnose=yes
+fi
 spk="SynoWG-r1000-DSM7.4-$version.spk"
 url="https://github.com/sudogeeker/synology-wireguard-r1000/releases/download/v$version"
 pkg=/var/packages/SynoWG
@@ -42,11 +47,19 @@ run_pkg() (
     # Package Center must create traversable UI parents. Keep the private
     # staging directory and all privileged operations under umask 077.
     umask 022
-    synopkg "$@" 9<&-
+    if [ "$diagnose" = yes ]; then
+        # DSM's JSON may include the initiating account and local paths.
+        synopkg "$@" 9<&- >/dev/null 2>&1
+    else
+        synopkg "$@" 9<&-
+    fi
 )
 matches() {
     [ "$(field package "$pkg/INFO")" = SynoWG ] &&
         [ "$(field version "$pkg/INFO")" = "${1:-$version}" ]
+}
+previous() {
+    matches 1.0.0-0001 || matches 1.0.0-0002
 }
 # Invoked by the EXIT trap, including on a failed authorization.
 # shellcheck disable=SC2317
@@ -59,7 +72,7 @@ cleanup() {
         fi
         if [ "$installed" = yes ] && matches; then
             run_pkg uninstall SynoWG || echo '請在套件中心檢查 SynoWG 移除結果' >&2
-        elif [ "$restore_start" = yes ] && ! active && { matches 1.0.0-0001 || matches; }; then
+        elif [ "$restore_start" = yes ] && ! active && { previous || matches; }; then
             run_pkg start SynoWG || echo '請在套件中心檢查 SynoWG 更新結果' >&2
         elif [ "$started" = yes ] && matches && active; then
             run_pkg stop SynoWG || echo '請在套件中心檢查 SynoWG 啟停狀態' >&2
@@ -91,6 +104,21 @@ verify() {
     [ "${#digest}" = 64 ] || fail "簽章清單缺少唯一的 $1 摘要"
     printf '%s  %s\n' "$digest" "$1" | sha256sum -c - || fail "$1 驗證失敗"
 }
+regular() {
+    if [ ! -f "$1" ] || [ -L "$1" ]; then fail '管理程式檔案格式錯誤'; fi
+}
+check_previous() (
+    # Both previous releases shipped the same three executables.
+    cd "$pkg/target"
+    for item in ui/index.cgi bin/synowg-app-priv bin/synowg; do
+        regular "$item"
+    done
+    sha256sum -c - <<'PREVIOUS' || fail '已安裝的程式與 0001／0002 發行檔不符，已停止更新'
+b3a870ae65eca1bed296afd007baf8e1bfb92056a1b8fcfd57804aabd048e887  ui/index.cgi
+9a3990250d0b6cf413ca915fa60c868bf07421828b212e3c121f5043ba70e259  bin/synowg-app-priv
+fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1  bin/synowg
+PREVIOUS
+)
 check_desktop() (
     cd /
     web=/usr/syno/synoman/webman/3rdparty/SynoWG
@@ -120,14 +148,15 @@ check_desktop() (
 )
 check_portal() {
     # Anonymous loopback probes only. Do not follow redirects or request a login.
+    pending='anonymous=unverified cgi_execution=unverified admin_home=unverified admin_status=unverified'
     if [ ! -r /etc/synoinfo.conf ] || ! command -v curl >/dev/null; then
-        echo 'SynoWG loopback unavailable，請以 DSM 管理員核對入口。'
+        echo "SynoWG loopback unavailable $pending"
         return 0
     fi
     port=$(field secure_admin_port /etc/synoinfo.conf)
     case "$port" in
         '') port=5001 ;;
-        *[!0-9]*) echo 'SynoWG loopback invalid_port，請以 DSM 管理員核對入口。'; return 0 ;;
+        *[!0-9]*) echo "SynoWG loopback invalid_port $pending"; return 0 ;;
     esac
     base="https://127.0.0.1:$port/webman/3rdparty/SynoWG"
     probe() {
@@ -136,22 +165,32 @@ check_portal() {
     icon=$(probe images/icon_64.png "$work/icon.png")
     cgi=$(probe index.cgi "$work/cgi-response")
     echo "SynoWG loopback icon=$icon cgi=$cgi"
-    case "$icon/$cgi" in
-        404/*|*/404) fail 'desktop=404，DSM 本機入口找不到圖檔或管理頁，請保留上方兩行診斷' ;;
-        5??/*|*/5??) fail 'desktop=server-error，DSM 本機入口回報伺服器錯誤，請保留上方兩行診斷' ;;
-    esac
     if [ "$icon" = 200 ]; then
         # An HTML error page can also return HTTP 200.
         expected=75b74d594b91a6d4644bcf8dd79f71ebcf877ac42c01df2ec0749b38852826c9
         echo "$expected  icon.png" | sha256sum -c - >/dev/null || fail 'desktop=icon-error，DSM 回傳的圖示與發行檔不符'
     fi
-    if [ "$icon/$cgi" = 200/403 ] && grep -Fq 'DSM administrator session required' "$work/cgi-response"; then
-        echo '已核對官方圖示，DSM 已執行 SynoWG CGI 並拒絕匿名請求。'
-    else
-        echo 'DSM 本機檢查未能確認圖示及管理頁，請以已登入的管理員核對入口。'
+    denied=unverified
+    executed=unverified
+    if [ "$cgi" = 403 ] || [ "$cgi" = 401 ]; then
+        denied=denied
+        if [ "$cgi" = 403 ] && command -v cmp >/dev/null && printf '%s\n' 'DSM administrator session required' | cmp -s - "$work/cgi-response"; then
+            executed=confirmed
+        fi
     fi
+    echo "SynoWG anonymous=$denied cgi_execution=$executed admin_home=unverified admin_status=unverified"
+    if [ "$executed" = unverified ]; then
+        echo '匿名回應無法確認 CGI 是否執行，管理員首頁和狀態仍待驗證。'
+    fi
+    case "$icon/$cgi" in
+        404/*|*/404) echo 'SynoWG desktop=404' ;;
+        5??/*|*/5??) echo 'SynoWG desktop=server-error' ;;
+        *) return 0 ;;
+    esac
+    # An intercepted error is exactly when local observation may be useful.
+    [ "$diagnose" = yes ] || fail 'DSM 本機入口回報錯誤，請核對上方診斷'
 }
-# The signed single-file build embeds the two digests from the verified release manifest.
+# The single-file build embeds digests for the SPK and all three management binaries.
 bundled=no
 if [ "$bundled" = yes ]; then
     command -v base64 >/dev/null || fail '缺少 base64'
@@ -169,22 +208,33 @@ else
     fetch "$spk"
 fi
 verify "$spk"
+if [ "$diagnose" = yes ]; then
+    if ! active || [ ! -d /usr/local/libexec/synowg ] || [ ! -d "$pkg" ]; then
+        fail '診斷更新僅適用已啟動且已授權的 SynoWG'
+    fi
+fi
 if [ ! -e "$pkg" ] && [ ! -L "$pkg" ]; then
     run_pkg install "$work/$spk" || fail 'DSM 安裝失敗，請查看套件中心的提示'
     installed=yes
-elif matches 1.0.0-0001 && ! matches; then
-    # Only this desktop revision has the same previously authorized helper.
+elif previous && ! matches; then
+    check_previous
     if active; then restore_start=yes; fi
-    echo "透過 DSM 更新 SynoWG 桌面入口至 $version…"
+    echo "透過 DSM 更新 SynoWG 至 $version，套件會短暫停用…"
     run_pkg install "$work/$spk" || fail 'DSM 套件更新失敗，請核對套件中心狀態'
 fi
 matches || fail '套件名稱或版本不符，請從 DSM 檢查套件狀態'
 src="$pkg/target/bin/synowg"
-[ -f "$src" ] || fail '管理程式不存在'
-[ ! -L "$src" ] || fail '找不到正常的管理程式'
+regular "$src"
 cp "$src" synowg
 verify synowg
 chmod 700 synowg
+if [ "$bundled" = yes ]; then
+    for item in ui/index.cgi bin/synowg-app-priv; do
+        regular "$pkg/target/$item"
+        cp "$pkg/target/$item" "${item##*/}"
+        verify "${item##*/}"
+    done
+fi
 if ! active; then
     run_pkg start SynoWG || fail 'DSM 套件啟動失敗'
     if [ "$restore_start" = no ]; then started=yes; fi
@@ -192,9 +242,27 @@ fi
 active || fail 'DSM 套件尚未就緒'
 check_desktop
 check_portal
+if [ "$diagnose" = yes ]; then
+    # The SPK update is complete. A denied browser request or interrupted
+    # observer cannot reverse the package state or change helper authorization.
+    restore_start=no
+    started=no
+    echo '管理頁路徑 /webman/3rdparty/SynoWG/index.cgi'
+    ./synowg web-check 9<&-
+    exit 0
+fi
 existing=no
+bootstrap=./synowg
 if [ -e /usr/local/libexec/synowg ]; then existing=yes; fi
-./synowg authorize 9<&- || fail '管理元件授權失敗，請查看上方訊息後重試'
+if [ "$existing" = yes ] && [ "$(readlink /usr/local/libexec/synowg/current)" = 1.0.0-0001 ]; then
+    # Retain the administrator-approved helper. Authenticate a private copy
+    # against its original pinned digest before its idempotent self-check.
+    cp /usr/local/libexec/synowg/1.0.0-0001/synowg prior-helper
+    echo 'fca879214f7238cd8d72bef886afddeb1498d549e77019f7f990b7bde5e464f1  prior-helper' | sha256sum -c - || fail '原管理工具驗證失敗'
+    chmod 700 prior-helper
+    bootstrap=./prior-helper
+fi
+"$bootstrap" authorize 9<&- || fail '管理元件授權失敗，請查看上方訊息後重試'
 if [ "$existing" = no ]; then authorized=yes; fi
 ./synowg preflight 9<&- || fail '核心相容性檢查未通過'
 echo '安裝及核心檢查完成。請重新載入 DSM，從主選單開啟 SynoWG。'

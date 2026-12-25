@@ -1,8 +1,10 @@
 # 升級、備份、回復與移除
 
-## 從 0001 修復主選單與管理頁
+## 0002 主選單與 0003 診斷測試版
 
 透過 LAN 登入 NAS，執行 README 的同一行安裝指令。安裝器透過 DSM 將既有 SPK 更新到 `1.0.0-0002`，並核對桌面連結、圖示、CGI 和原有管理工具。更新時套件可能短暫停用，已授權的 helper 仍顯示 `1.0.0-0001`，沿用原有金鑰和加密設定。完成後重新整理 DSM，從主選單搜尋 SynoWG。[一行更新](../README.md#一鍵安裝) · [桌面入口檢查](INSTALL.md#桌面入口檢查)
+
+0002 遇到 DSM 通用錯誤頁時，請保留原機設定。在可回復的測試機先保存整套環境快照，再執行 0003 的診斷更新。套件更新會停用並重新啟動應用程式。觀察器結束即移除短時通道，SPK 保持 0003，管理工具與加密資料沿用原授權。若需回到原測試版本，還原測試環境快照。套件的降版保護仍生效，`helper-rollback` 僅切換已授權的管理工具。[診斷更新](INSTALL.md#0003-管理頁診斷)
 
 ## 操作前
 
@@ -51,7 +53,7 @@ sudo synowg helper-rollback
 以下為管理員的唯讀核對。撤銷完成後各項應無殘留，`systemctl is-enabled` 應顯示找不到或未啟用。保留資料模式下 `/usr/local/etc/synowg` 應仍存在。
 
 ```sh
-for path in /usr/local/bin/synowg /usr/local/libexec/synowg /run/synowg /run/synowg-quick \
+for path in /usr/local/bin/synowg /usr/local/libexec/synowg /run/synowg /run/synowg-quick /run/synowg-web-check.sock \
     /etc/systemd/system/synowg-helper.service \
     /etc/systemd/system/multi-user.target.wants/synowg-helper.service
 do
@@ -72,7 +74,7 @@ sudo ip6tables -S
 
 | 症狀 | 建議核對 |
 | --- | --- |
-| 主選單缺少圖示或管理頁 404 | 先核對 SPK 版本。0001 可原地更新。使用管理員登入的 DSM 同站完整路徑 `/webman/3rdparty/SynoWG/index.cgi`，並核對 [Web 檢查結果](INSTALL.md#桌面入口檢查)。 |
+| 主選單缺少圖示或管理頁顯示「找不到頁面」 | 先核對 SPK 版本與同站路徑 `/webman/3rdparty/SynoWG/index.cgi`。多種 HTTP 狀態共用錯誤頁，應分別核對匿名與管理員請求。[Web 檢查結果](INSTALL.md#桌面入口檢查) |
 | 套件已啟動，管理工具未就緒 | 確認一次性授權已完成、SPK 狀態及管理工具版本。若缺少系統單元，按可信指令恢復授權。 |
 | ABI、模組或依賴錯誤 | 先執行核心檢查與診斷。記錄 DSM 完整版本、機型、`uname -r`、缺少的依賴名稱及核心拒絕原因。只使用相容模組。 |
 | 同名介面或路由衝突 | 比對已存在的裝置及所有路由表，選另一名稱或更窄且不重疊的網段。 |

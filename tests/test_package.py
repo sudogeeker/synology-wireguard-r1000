@@ -122,7 +122,10 @@ def check(tmp):
     header, bundle = installer.split(b"\n__SYNOWG_SPK__\n")
     assert base64.decodebytes(bundle) == first
     assert f"version={VERSION}\n".encode() in header
-    assert f"{digest}  synowg\n".encode() in header
+    assert b"--diagnose" in header and b"./synowg web-check" in header
+    for entry in ("bin/synowg", "ui/index.cgi", "bin/synowg-app-priv"):
+        expected = sha256(payload[entry][0]).hexdigest()
+        assert f"{expected}  {Path(entry).name}\n".encode() in header
     assert sha256(payload["ui/images/icon_64.png"][0]).hexdigest().encode() in header
     assert f"{sha256(first).hexdigest()}  SynoWG-r1000-DSM7.4-{VERSION}.spk\n".encode() in header
     subprocess.run(["sh", "-n"], input=header, check=True)

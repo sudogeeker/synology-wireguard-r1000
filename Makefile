@@ -22,7 +22,7 @@ verify-source:
 
 test: build
 	go test -count=1 ./tools/... ./internal/... ./ui/...
-	go vet ./tools/... ./internal/... ./ui/...
+	go vet ./tools/... ./internal/... ./ui/... ./tests/qemu/scgi
 	bash tests/check-native.sh
 	python3 tests/test_package.py "$(VERSION)"
 
