@@ -74,6 +74,26 @@ must_fail "$admin" upgrade /updates/verified.swu
 grep -q 'outdated' /run/error
 sha256sum -c /run/profile.sha256
 echo 'SYNOWG TEST signed compatible update, explicit rollback and replay protection'
+"$admin" preflight
+manual=/usr/local/libexec/synowg/current/wg-quick
+umask 077
+cat > /run/manual0.conf <<EOF
+[Interface]
+PrivateKey = $(wg genkey)
+Address = 10.88.0.2/32
+MTU = 1420
+[Peer]
+PublicKey = $(wg genkey | wg pubkey)
+AllowedIPs = 10.88.0.1/32
+EOF
+"$manual" up /run/manual0.conf
+must_fail "$admin" revoke
+grep -q 'wg-quick down manual0' /run/error
+ip link show manual0 >/dev/null
+rm /run/manual0.conf
+"$manual" down manual0
+test ! -e /sys/class/net/manual0
+echo 'SYNOWG TEST revocation required manual tunnel cleanup, journal permitted down after profile loss'
 link=/etc/systemd/system/multi-user.target.wants/synowg-helper.service
 ln -sfn /etc/systemd/system/another.service "$link"
 must_fail "$admin" revoke
@@ -83,4 +103,5 @@ ln -sfn ../synowg-helper.service "$link"
 sha256sum -c /run/profile.sha256
 [[ ! -e /etc/systemd/system/synowg-helper.service && ! -e /sys/module/wireguard ]]
 [[ ! -S /run/synowg/local.sock && ! -L $admin && ! -L $link ]]
+test ! -e /run/synowg-quick
 echo 'SYNOWG TEST ordinary revocation retained encrypted keys, unloaded unshared owned module'

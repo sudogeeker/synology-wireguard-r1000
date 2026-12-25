@@ -44,9 +44,10 @@ if systemctl is-active --quiet lab-ssh.service;then exit 1;fi
 echo "SYNOWG TEST lab ready $boot"
 if [[ $boot == fresh ]];then
     expect ssh
-    install -d -m 0700 /root/.ssh
-    cp /lab-keys/admin.key.pub /root/.ssh/authorized_keys
-    chmod 0600 /root/.ssh/authorized_keys
+    install -d -m 0700 /home/labadmin /home/labadmin/.ssh
+    cp /lab-keys/admin.key.pub /home/labadmin/.ssh/authorized_keys
+    chmod 0600 /home/labadmin/.ssh/authorized_keys
+    chown -R 110:110 /home/labadmin
     dropbearkey -t ed25519 -f /run/lab.host > /run/host.info
     awk '/^ssh-ed25519 / {print "SYNOWG TEST ssh host", $1, $2}' /run/host.info
     systemctl start lab-ssh.service
@@ -58,7 +59,10 @@ if [[ $boot == fresh ]];then
     echo 'SYNOWG TEST ssh open'
     expect close
     systemctl stop lab-ssh.service
-    rm -f /root/.ssh/authorized_keys /run/lab.host
+    rm -f /home/labadmin/.ssh/authorized_keys /run/lab.host
+    sed -i '/^labadmin:/d' /etc/shadow
+    sed -i '/^sudo:/d' /etc/group
+    chmod 0755 /usr/bin/sudo
     systemctl is-enabled --quiet synowg-helper.service
     systemctl is-active --quiet synowg-helper.service
     echo 'SYNOWG TEST one SSH initialization complete, SSH closed'

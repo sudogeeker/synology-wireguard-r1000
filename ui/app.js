@@ -110,7 +110,8 @@ async function refresh() {
   try {
     const next = await request("status");
     if (busy || expired) return;
-    if (state && !state.installed && !next.installed && state.code === next.code && !transition) return;
+    if (state && !state.installed && !next.installed && !transition &&
+        state.code === next.code && state.system === next.system && state.lastError === next.lastError) return;
     state = next;
     if (transition) {
       if ((transition === "revoke" && next.code === "INITIALIZE") || transition === next.version && next.installed) {
@@ -170,13 +171,15 @@ function setup() {
   const cmd = document.querySelector("#bootstrap").content.textContent.trim();
   main.replaceChildren(box("panel stack setup",
     row(el("h1", {}, t("initializing")), tag(version)),
+    state.lastError ? issue(state.lastError) : muted("DS723+ · r1000 · DSM " + state.system),
     state.code === "HELPER_OFFLINE" ? box("notice", t("offline")) : null,
     text(t("setupLead")),
     el("section", {}, title(t("verify")), text(t("verifyHelp")),
       el("a", {href: repository + "/releases", target: "_blank", rel: "noopener noreferrer"}, repository + "/releases"),
-      el("pre", {}, "SHA-256  " + digest)),
+      el("pre", {}, "SHA-256  " + digest),
+      el("a", {href: repository + "/blob/main/docs/INSTALL.md", target: "_blank", rel: "noopener noreferrer"}, t("verifySteps"))),
     el("section", {}, title(t("setupCommand")), el("pre", {}, cmd), text(t("setupEnd")),
-      actions(button(t("copy"), () => copy(cmd), "primary"), button(t("check"), refresh))),
+      actions(button(t("copy"), () => copy(cmd), "primary", !!state.lastError), button(t("check"), refresh))),
     el("section", {}, title(t("scope")), text(t("scopeHelp")),
       el("pre", {}, "/usr/local/bin/synowg\n/usr/local/libexec/synowg\n/usr/local/etc/synowg\n/etc/systemd/system/synowg-helper.service\n/run/synowg/local.sock"),
       text(t("revokeHelp")))
@@ -217,6 +220,7 @@ function editProfile(item) {
   const gateway = c.gateway;
   const peers = box("stack", ...(c.peers || []).map(peerFields));
   const gatewayOn = el("input", {type:"checkbox", checked:!!gateway});
+  const autoRoutes = el("input", {type:"checkbox", checked:!c.noRoutes, disabled:!!gateway});
   const routing = el("fieldset", {hidden:!gateway,disabled:!gateway}, text(t("gwHelp")),
     box("fields",
       field(t("lan"),{name:"lan", value:gateway?.lan || "",required:true,placeholder:"eth0"}),
@@ -225,14 +229,18 @@ function editProfile(item) {
     check(t("forward"),el("input",{name:"forward", type:"checkbox", checked:!!gateway?.forward})),
     check("NAT · MASQUERADE",el("input",{name:"nat",type:"checkbox",checked:!!gateway?.nat}))
   );
-  gatewayOn.onchange = () => { routing.hidden = routing.disabled = !gatewayOn.checked; };
+  gatewayOn.onchange = () => {
+    routing.hidden = routing.disabled = !gatewayOn.checked;
+    autoRoutes.disabled = gatewayOn.checked;
+    if (gatewayOn.checked) autoRoutes.checked = true;
+  };
   const submit = f => {
     const data = new FormData(f);
     const name = data.get("name").trim();
     const lines = ["[Interface]", "Address = " + data.get("addresses").trim(), "MTU = " + data.get("mtu")];
     if (data.get("port")) lines.push("ListenPort = " + data.get("port"));
     if (c.dns?.length) lines.push("DNS = " + c.dns.join(", "));
-    if (c.noRoutes) lines.push("Table = off");
+    if (!autoRoutes.checked) lines.push("Table = off");
     for (const group of peers.children) {
       const value = key => group.querySelector('[name="' + key + '"]').value.trim();
       lines.push("[Peer]", "PublicKey = " + value("public"), "AllowedIPs = " + value("allowed"));
@@ -263,6 +271,7 @@ function editProfile(item) {
       muted(t("targetHelp")),
       peers,
       actions(button(t("addPeer"),() => peers.append(peerFields()))),
+      check(t("autoRoutes"),autoRoutes),
       check(t("gateway"),gatewayOn),routing
     )
   );

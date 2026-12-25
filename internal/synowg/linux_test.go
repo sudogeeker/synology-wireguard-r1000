@@ -283,9 +283,36 @@ func TestIsolatedLinux(t *testing.T) {
 	// not inherit the first address's permission to traverse the gateway.
 	server("ip", "addr", "add", "10.77.0.9/32", "dev", "wgserver")
 	command("ip", "-n", "home", "route", "add", "10.77.0.9/32", "via", "192.168.54.1")
+	// A LAN whose ingress forwarding was disabled must not acquire a path
+	// to an unrelated network. Count outbound requests independently of replies.
+	command("ip", "-n", "home", "route", "add", "198.18.0.2/32", "via", "192.168.54.1")
+	lanTransit := func(want bool) {
+		t.Helper()
+		watch := []string{"FORWARD", "-i", "eth0", "-o", "client", "-d", "198.18.0.2", "-j", "ACCEPT"}
+		command("iptables", append([]string{"-A"}, watch...)...)
+		_, _ = m.cmd("ip", "netns", "exec", "home", "ping", "-c", "1", "-W", "1", "198.18.0.2")
+		observed := command("iptables", "-n", "-v", "-x", "-L", "FORWARD")
+		command("iptables", append([]string{"-D"}, watch...)...)
+		for _, line := range strings.Split(observed, "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 9 && f[2] == "ACCEPT" && f[5] == "eth0" && f[6] == "client" {
+				if (f[0] != "0") != want {
+					t.Fatalf("unexpected LAN transit to unrelated interface: %s", line)
+				}
+				return
+			}
+		}
+		t.Fatal("missing LAN transit counter")
+	}
 	expanded := strings.Replace(do("export").Text, "10.77.0.1/32", "10.77.0.1/32, 10.77.0.9/32", 1)
 	operation(Request{Action: "edit", Name: "wg0", Config: expanded, Target: "10.77.0.1"})
 	gateway := &Gateway{LAN: "eth0", Source: netip.MustParsePrefix("10.77.0.1/32"), Network: netip.MustParsePrefix("192.168.54.0/24"), NAT: true}
+	unassigned := *gateway
+	unassigned.Network = netip.MustParsePrefix("192.168.55.0/24")
+	command("ip", "route", "add", unassigned.Network.String(), "dev", "eth0")
+	operation(Request{Action: "gateway", Name: "wg0", Gateway: &unassigned})
+	failed(Request{Action: "preview", Name: "wg0"})
+	command("ip", "route", "del", unassigned.Network.String(), "dev", "eth0")
 	operation(Request{Action: "gateway", Name: "wg0", Gateway: gateway})
 	failed(Request{Action: "up", Name: "wg0", Token: do("preview").Token})
 	checkForward("0")
@@ -310,7 +337,21 @@ func TestIsolatedLinux(t *testing.T) {
 	if readValue(forwardPath("ipv4", "eth0")) != "1" {
 		t.Fatal("missing LAN forwarding")
 	}
+	lanTransit(false)
+	otherGW := *gateway
+	otherGW.Source = netip.MustParsePrefix("10.78.0.1/32")
+	other := strings.ReplaceAll(cfg, "10.77.", "10.78.")
+	operation(Request{Action: "new", Name: "wg1", Config: strings.Replace(other, "PrivateKey = "+key+"\n", "", 1),
+		Target: "10.78.0.1", Gateway: &otherGW})
+	operation(Request{Action: "up", Name: "wg1", Token: second("preview").Token})
+	server("ping", "-c", "1", "-W", "3", "192.168.54.2")
 	do("down")
+	if readValue(forwardPath("ipv4", "eth0")) != "1" {
+		t.Fatal("first gateway took forwarding away from another gateway")
+	}
+	lanTransit(false)
+	second("down")
+	operation(Request{Action: "remove", Name: "wg1", Confirm: "PURGE"})
 	if readValue(forwardPath("ipv4", "eth0")) != "0" {
 		t.Fatal("leaked per-link forwarding")
 	}
@@ -323,6 +364,8 @@ func TestIsolatedLinux(t *testing.T) {
 	apply("up")
 	do("test")
 	server("ping", "-c", "1", "-W", "3", "192.168.54.2")
+	lanTransit(true)
+	t.Log("shared LAN guard confined new forwarding and preserved pre-existing forwarding")
 	do("down")
 	checkForward("1")
 	operation(Request{Action: "endpoint", Name: "wg0"})
@@ -432,13 +475,37 @@ func TestIsolatedLinux(t *testing.T) {
 	command(script, "up", quick)
 	command(script, "up", quick)
 	command("ping", "-c", "1", "-W", "3", "10.77.0.1")
+	rules := command("iptables", "-S")
+	if !strings.Contains(rules, "-i quick0 -j SWF") || !strings.Contains(rules, "-o quick0 -j SWF") ||
+		verifyNoManualTunnels() == nil {
+		t.Fatal("manual tunnel missing guards or revocation interlock")
+	}
 	if readValue(forwardPath("ipv4", "quick0")) != "0" {
 		t.Fatal("manual endpoint forwarding enabled")
 	}
+	if err = atomicFile(quick, []byte(strings.Replace(cfg, "1392", "1340", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject("up")
+	if err = os.Remove(quick); err != nil {
+		t.Fatal(err)
+	}
+	command(script, "down", "quick0")
 	command(script, "down", quick)
+	manual := strings.Replace(cfg, "MTU = 1392", "Table = off", 1)
+	if err = atomicFile(quick, []byte(manual), 0600); err != nil {
+		t.Fatal(err)
+	}
+	command(script, "up", quick)
+	if command("ip", "route", "show", "dev", "quick0") != "" {
+		t.Fatal("manual Table=off installed a route")
+	}
+	command("ping", "-I", "quick0", "-c", "1", "-W", "3", "10.77.0.1")
 	command(script, "down", quick)
-	if command("ip", "route", "show", "table", "main") != initial {
-		t.Fatal("manual tunnel left a route")
+	checkForward("1")
+	if command("ip", "route", "show", "table", "main") != initial || command("iptables", "-S") != initialFW ||
+		verifyNoManualTunnels() != nil {
+		t.Fatal("manual tunnel left runtime state")
 	}
 	t.Log("kernel-only wg-quick, repeat up/down, ownership, input restrictions, encryption and redaction verified")
 }

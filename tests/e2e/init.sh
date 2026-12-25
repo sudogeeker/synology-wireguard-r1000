@@ -15,6 +15,14 @@ hostname nas.test
 echo /bin/sh > /etc/shells
 echo 'root:*:19000:0:99999:7:::' > /etc/shadow
 chmod 0600 /etc/shadow
+if [[ $1 == fresh ]];then
+    sed -i 's|^labadmin:.*|labadmin:x:110:110:Admin:/home/labadmin:/bin/sh|' /etc/passwd
+    printf 'labadmin:%s:19000:0:99999:7:::\n' "$(cat /lab-keys/admin.hash)" >> /etc/shadow
+    echo 'sudo:x:27:labadmin' >> /etc/group
+    # Restore Debian sudo's normal mode only inside this private initramfs.
+    chmod 4755 /usr/bin/sudo
+fi
+rm -f /lab-keys/admin.hash
 echo 'nobody:x:65534:65534:nobody:/:/bin/sh' >> /etc/passwd
 cat >> /etc/group <<'EOF'
 nogroup:x:65534:

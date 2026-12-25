@@ -88,6 +88,8 @@ if [[ $phase == install ]];then
     echo 'SYNOWG TEST missing application policy database denied, administrator-only default verified'
     rpc '{"action":"status"}'
     expect '"code":"INITIALIZE"'
+    expect '"system":"7.4.1-90080-2 x86_64 4.4.302+"'
+    test ! -e /sys/module/wireguard
     rpc '{"action":"up","name":"wg0"}'
     expect '"ok":false'
     echo 'SYNOWG TEST SPK as package UID, pre-authorization read only'
@@ -266,6 +268,14 @@ elif [[ $phase == install ]];then
     expect '"code":"LOGIN_AGAIN"'
     HTTP_COOKIE=id=test-admin-b action backup
     echo 'SYNOWG TEST admin CGI create -> edit -> preview -> up -> test -> confirm -> enable -> encrypted backup'
+    peer httpd -u http:http -p 10.77.0.1:8180 -h /srv
+    "$admin" target wg0 10.77.0.1:8180
+    "$admin" up wg0
+    "$admin" test wg0
+    "$admin" cancel wg0
+    "$admin" rollback wg0
+    "$admin" test wg0
+    echo 'SYNOWG TEST TCP service bound to tunnel, cancellation and ICMP retest'
 fi
 httpd -u http:http -p 8181 -h /srv
 wait_for peer ping -c 1 -W 2 10.77.0.2
@@ -334,6 +344,7 @@ if [[ $phase == gateway || $phase == trial ]];then
     peer ping -c 2 -W 4 192.168.54.2
     test "$forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
     iptables -t nat -S | grep -q MASQUERADE
+    if [[ $lan_forward == 0 ]];then iptables -S | grep -q '^-N SWL';fi
     if [[ $phase == trial ]];then
         for _ in $(seq 1 135); do
             if grep -q "wg0 timeout ok" /usr/local/etc/synowg/events.log;then break;fi
@@ -352,6 +363,7 @@ if [[ $phase == gateway || $phase == trial ]];then
     test "$(iptables -S | grep -c '^-N SWF')" = 1
     iptables -S | grep -q '^-A SWF.*-j DROP'
     if iptables -t nat -S | grep -q SWN;then exit 1;fi
+    if iptables -S | grep -q SWL;then exit 1;fi
     echo 'SYNOWG TEST scoped NAT, LAN access, per-link forwarding and gateway rollback'
 fi
 if [[ $phase == boot2 ]];then

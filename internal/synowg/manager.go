@@ -79,7 +79,7 @@ func newManager(s *store, bin string, ko []byte) *manager {
 		previews: make(map[string]preview), reach: make(map[string]reachability),
 		failures: make(map[string]string), wanted: make(map[string]retry),
 	}
-	m.platform = m.identity
+	m.platform = PlatformIdentity
 	m.module = m.loadModule
 	m.firewall = m.dsmFirewall
 	return m

@@ -93,9 +93,11 @@ func target(unique, version, arch, kernel string) (string, error) {
 	return fmt.Sprintf("%s-%d-%s %s %s", product, build, v["smallfixnumber"], arch, kernel), nil
 }
 
-func (m *manager) identity() (string, error) {
+// PlatformIdentity is the read-only part of preflight. The unprivileged CGI
+// can report a target mismatch before any administrator authorization.
+func PlatformIdentity() (string, error) {
 	info := fields(readValue("/etc.defaults/synoinfo.conf"))
-	arch, err := m.cmd("uname", "-m")
+	arch, err := commands("")(nil, "uname", "-m")
 	if err != nil {
 		return "", err
 	}

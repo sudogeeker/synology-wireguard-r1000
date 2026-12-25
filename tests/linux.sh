@@ -63,8 +63,8 @@ export SYNOWG_TEST_BIN=/run/test-tools
 "$tmp/manager.test" -test.v -test.run '^TestIsolatedLinux$' -test.timeout=240s
 test "$(ip route show default | xargs)" = 'default via 198.18.0.2 dev client'
 iptables -C FORWARD -i client -o eth0 -j DROP
-if iptables-save | grep -Eq 'SW[FN][0-9a-f]{14}';then exit 1;fi
-if ip6tables-save | grep -Eq 'SW[FN][0-9a-f]{14}';then exit 1;fi
+if iptables-save | grep -Eq 'SW[FLN][0-9a-f]{14}';then exit 1;fi
+if ip6tables-save | grep -Eq 'SW[FLN][0-9a-f]{14}';then exit 1;fi
 ip netns del server
 ip netns del home
 ISOLATED

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -39,6 +41,17 @@ func writeForward(family, name string, on bool) error {
 type rule struct {
 	table, chain string
 	args         []string
+}
+
+var lanChain = regexp.MustCompile(`^SWL[0-9a-f]{14}$`)
+
+// Per-interface forwarding enables every ingress packet on that LAN. Preserve
+// the former "no transit" policy behind the narrower WG return-path rules.
+func lanRules(j *journal) []rule {
+	return []rule{
+		{"filter", j.LANFilter, []string{"-j", "DROP"}},
+		{"filter", "FORWARD", []string{"-i", j.Gateway.LAN, "-j", j.LANFilter}},
+	}
 }
 
 func chains(j *journal) (string, string) {
@@ -93,10 +106,10 @@ func notFound(err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
-func (m *manager) otherLAN(name string, j *journal) (bool, error) {
+func (m *manager) otherLAN(name string, j *journal) (*journal, error) {
 	list, err := names(m.store.run, ".json")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, n := range list {
 		if n == name {
@@ -104,21 +117,42 @@ func (m *manager) otherLAN(name string, j *journal) (bool, error) {
 		}
 		other, err := m.readJournal(n)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		if other != nil && other.Gateway != nil && other.LANIndex == j.LANIndex &&
 			other.Gateway.LAN == j.Gateway.LAN && other.RestoreLAN {
-			return true, nil
+			return other, nil
 		}
 	}
-	return false, nil
+	return nil, nil
+}
+
+// A route marked "scope link" can also point at a tunnel. Require an address
+// on the selected LAN that really covers the requested destination.
+func connectedLAN(g *Gateway) (*net.Interface, error) {
+	lan, err := net.InterfaceByName(g.LAN)
+	if err != nil || lan.Flags&net.FlagUp == 0 || lan.Flags&net.FlagBroadcast == 0 ||
+		lan.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+		return nil, errors.New("select an active LAN interface")
+	}
+	addresses, err := lan.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, address := range addresses {
+		p, err := netip.ParsePrefix(address.String())
+		if err == nil && p.Bits() <= g.Network.Bits() && p.Contains(g.Network.Addr()) {
+			return lan, nil
+		}
+	}
+	return nil, errors.New("gateway destination is outside the assigned LAN subnet")
 }
 
 func (m *manager) prepareLAN(name string, j *journal) error {
 	g := j.Gateway
-	lan, err := net.InterfaceByName(g.LAN)
-	if err != nil || lan.Flags&net.FlagUp == 0 || lan.Flags&net.FlagLoopback != 0 {
-		return errors.New("LAN is unavailable")
+	lan, err := connectedLAN(g)
+	if err != nil {
+		return err
 	}
 	j.LANIndex = lan.Index
 	was := readValue(forwardPath("ipv4", g.LAN))
@@ -136,13 +170,40 @@ func (m *manager) prepareLAN(name string, j *journal) error {
 	if err != nil {
 		return err
 	}
-	j.RestoreLAN = was == "0" || shared
+	j.RestoreLAN = was == "0" || shared != nil
+	if shared != nil {
+		j.LANFilter = shared.LANFilter
+		j.GlobalForward = shared.GlobalForward
+	}
+	return nil
+}
+
+func (m *manager) protectLAN(name string, j *journal) error {
+	chain := "SWL" + strings.TrimPrefix(j.Alias, "synowg-")[:14]
+	if err := m.iptables(false, "filter", "-N", chain); err != nil {
+		return fmt.Errorf("cannot create LAN forwarding guard: %w", err)
+	}
+	j.LANFilter = chain
+	if err := m.writeJournal(name, j); err != nil {
+		return err
+	}
+	for _, r := range lanRules(j) {
+		if err := m.rule(false, r, "-A"); err != nil {
+			return fmt.Errorf("cannot protect LAN ingress: %w", err)
+		}
+	}
 	return nil
 }
 
 func (m *manager) installFilter(name string, j *journal, ipv6 bool) error {
 	if err := m.firewall(ipv6, j.Gateway); err != nil {
 		return err
+	}
+	// Insert this first. Subsequent per-tunnel jumps are prepended ahead of it.
+	if !ipv6 && j.RestoreLAN && j.LANFilter == "" {
+		if err := m.protectLAN(name, j); err != nil {
+			return err
+		}
 	}
 	filter, nat := chains(j)
 	if err := m.iptables(ipv6, "filter", "-N", filter); err != nil {
@@ -200,7 +261,7 @@ func (m *manager) installFirewall(name string, c *Config, j *journal) error {
 }
 
 func (m *manager) removeFirewall(name string, j *journal) error {
-	if !j.FilterOwned && !j.IPv6Owned && !j.NATOwned {
+	if !j.FilterOwned && !j.IPv6Owned && !j.NATOwned && j.LANFilter == "" {
 		return nil
 	}
 	g := j.Gateway
@@ -211,49 +272,55 @@ func (m *manager) removeFirewall(name string, j *journal) error {
 			return err
 		}
 		lan, err := net.InterfaceByName(g.LAN)
-		if !shared && err == nil && lan.Index == j.LANIndex && readValue("/proc/sys/net/ipv4/ip_forward") == j.GlobalForward &&
+		if shared == nil && err == nil && lan.Index == j.LANIndex && readValue("/proc/sys/net/ipv4/ip_forward") == j.GlobalForward &&
 			readValue(forwardPath("ipv4", g.LAN)) == "1" {
 			if err = writeForward("ipv4", g.LAN, false); err != nil {
-				errs = append(errs, err)
+				return err
 			}
+		}
+		if shared == nil && j.LANFilter != "" {
+			errs = append(errs, m.removeChain(false, "filter", j.LANFilter, lanRules(j)))
 		}
 	}
 	filter, nat := chains(j)
-	for _, item := range []struct {
-		table, chain string
-		owned, ipv6  bool
-	}{{"nat", nat, j.NATOwned, false}, {"filter", filter, j.FilterOwned, false}, {"filter", filter, j.IPv6Owned, true}} {
-		if !item.owned {
+	if j.NATOwned {
+		errs = append(errs, m.removeChain(false, "nat", nat, firewallRules(name, j, false)))
+	}
+	if j.FilterOwned {
+		errs = append(errs, m.removeChain(false, "filter", filter, firewallRules(name, j, false)))
+	}
+	if j.IPv6Owned {
+		errs = append(errs, m.removeChain(true, "filter", filter, firewallRules(name, j, true)))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *manager) removeChain(ipv6 bool, table, chain string, rules []rule) error {
+	if err := m.iptables(ipv6, table, "-S", chain); err != nil {
+		if notFound(err) && m.iptables(ipv6, table, "-S") == nil {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for i := len(rules) - 1; i >= 0; i-- {
+		r := rules[i]
+		if r.table != table {
 			continue
 		}
-		if err := m.iptables(item.ipv6, item.table, "-S", item.chain); err != nil {
-			if !notFound(err) || m.iptables(item.ipv6, item.table, "-S") != nil {
-				errs = append(errs, err)
-			}
+		err := m.rule(ipv6, r, "-C")
+		if notFound(err) {
 			continue
 		}
-		rules := firewallRules(name, j, item.ipv6)
-		for i := len(rules) - 1; i >= 0; i-- {
-			r := rules[i]
-			if r.table != item.table {
-				continue
-			}
-			err := m.rule(item.ipv6, r, "-C")
-			if notFound(err) {
-				continue
-			}
-			if err == nil {
-				err = m.rule(item.ipv6, r, "-D")
-			}
-			if err != nil {
-				errs = append(errs, err)
-			}
+		if err == nil {
+			err = m.rule(ipv6, r, "-D")
 		}
-		// Do not flush the chain. Unexpected rules must be left for the administrator.
-		if err := m.iptables(item.ipv6, item.table, "-X", item.chain); err != nil {
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
+	// Never flush a chain. Leave unexpected rules for the administrator.
+	errs = append(errs, m.iptables(ipv6, table, "-X", chain))
 	return errors.Join(errs...)
 }
 

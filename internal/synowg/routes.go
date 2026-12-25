@@ -98,7 +98,9 @@ func (m *manager) routes(c *Config, owned string) ([]string, error) {
 		families[family(host)] = true
 		preview = append(preview, "address "+p.String()+" noprefixroute")
 	}
-	if !c.NoRoutes {
+	if c.NoRoutes {
+		preview = append(preview, "Table = off (no routes added)")
+	} else {
 		for _, peer := range c.Peers {
 			for _, p := range peer.Allowed {
 				families[family(p)] = true
@@ -142,6 +144,9 @@ func (m *manager) routes(c *Config, owned string) ([]string, error) {
 		return preview, errors.New("gateway destination is not on the selected LAN")
 	}
 	if g := c.Gateway; g != nil {
+		if _, err := connectedLAN(g); err != nil {
+			return preview, err
+		}
 		preview = append(preview, fmt.Sprintf("forward %s -> %s via %s, NAT=%t, per-link forwarding=%t",
 			g.Source, g.Network, g.LAN, g.NAT, g.Forward))
 	} else {
@@ -152,10 +157,12 @@ func (m *manager) routes(c *Config, owned string) ([]string, error) {
 
 type journal struct {
 	Alias           string
+	QuickDigest     string `json:",omitempty"`
 	Index           int
 	Gateway         *Gateway
 	LANIndex        int
 	RestoreLAN      bool
+	LANFilter       string `json:",omitempty"`
 	GlobalForward   string
 	FilterOwned     bool
 	IPv6Owned       bool
@@ -185,7 +192,8 @@ func (m *manager) readJournal(name string) (*journal, error) {
 	}
 	var j journal
 	if err = json.Unmarshal(data, &j); err != nil || len(j.Alias) != 31 || !strings.HasPrefix(j.Alias, "synowg-") ||
-		j.Index <= 0 || j.Gateway != nil && !validName(j.Gateway.LAN) {
+		j.Index <= 0 || j.Gateway != nil && !validName(j.Gateway.LAN) ||
+		j.LANFilter != "" && (!j.RestoreLAN || j.Gateway == nil || !lanChain.MatchString(j.LANFilter)) {
 		return nil, errors.New("invalid ownership journal")
 	}
 	if j.TrialUntil != 0 && j.Complete {
@@ -392,12 +400,23 @@ func (m *manager) verifyNetwork(name string, j *journal, c *Config) error {
 	if err = verifyAllowedIPs(actual, c.Peers); err != nil {
 		return err
 	}
+	if g := j.Gateway; g != nil {
+		lan, err := connectedLAN(g)
+		if err != nil || lan.Index != j.LANIndex || readValue(forwardPath("ipv4", g.LAN)) != "1" ||
+			readValue(forwardPath("ipv4", name)) != "1" {
+			return fmt.Errorf("%w: gateway interface or forwarding", errMissingState)
+		}
+	}
 	routes := map[netip.Prefix]bool{}
 	for _, ipv6 := range []bool{false, true} {
 		if ipv6 && !j.IPv6Owned || !ipv6 && !j.FilterOwned {
 			continue
 		}
-		for _, r := range firewallRules(name, j, ipv6) {
+		rules := firewallRules(name, j, ipv6)
+		if !ipv6 && j.LANFilter != "" {
+			rules = append(rules, lanRules(j)...)
+		}
+		for _, r := range rules {
 			if err := m.rule(ipv6, r, "-C"); err != nil {
 				if notFound(err) {
 					return fmt.Errorf("%w: %s rule", errMissingState, r.table)

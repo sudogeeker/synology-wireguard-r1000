@@ -59,6 +59,8 @@ type Config struct {
 	Peers      []Peer         `json:"peers"`
 	Target     string         `json:"target,omitempty"`
 	Gateway    *Gateway       `json:"gateway,omitempty"`
+
+	explicitMTU bool
 }
 
 func validKey(text string) bool {
@@ -152,6 +154,7 @@ func setInterface(c *Config, k, v string) error {
 			return errors.New("MTU must be 576 to 9000")
 		}
 		c.MTU = mtu
+		c.explicitMTU = true
 	case "dns":
 		for _, host := range strings.Split(v, ",") {
 			host = strings.TrimSpace(host)

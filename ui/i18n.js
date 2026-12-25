@@ -8,6 +8,7 @@ const messages = {
     "Authorize the helper once on the NAS. This page opens the tunnel manager automatically when it is ready."
   ],
   verify: ["核對發行版本與摘要", "核对发布版本与摘要", "Check the release and digest"],
+  verifySteps: ["公鑰與發行簽章核對步驟", "公钥与发布签名核对步骤", "Verify the public key and release signature"],
   verifyHelp: [
     "從可信任裝置開啟 GitHub Release。使用獨立取得的專案公鑰驗證 SHA256SUMS.sig，核對 synowg 的完整摘要及 authorize.sh 的內容。驗證通過後再執行指令。",
     "从可信设备打开 GitHub Release。使用独立取得的项目公钥验证 SHA256SUMS.sig，核对 synowg 的完整摘要及 authorize.sh 的内容。验证通过后再执行命令。",
@@ -114,6 +115,7 @@ const messages = {
   target: ["服務測試目標","服务测试目标","Service test target"],
   targetHelp: ["填寫 AllowedIPs 內一個 /32 或 /128 的 IP 進行 ping，或加上 TCP 連接埠。","填写 AllowedIPs 内一个 /32 或 /128 的 IP 进行 ping，或添加 TCP 端口。","Use one /32 or /128 host in AllowedIPs for ping, or add a TCP port."],
   gateway: ["開啟 IPv4 Gateway","启用 IPv4 Gateway","Enable IPv4 gateway"],
+  autoRoutes: ["為 AllowedIPs 建立分流路由","为 AllowedIPs 创建分流路由","Add split routes for AllowedIPs"],
   source: ["授權來源網段","授权来源网段","Allowed source CIDR"],
   destination: ["LAN 目的網段","LAN 目标网段","LAN destination CIDR"],
   lan: ["LAN 介面","LAN 接口","LAN interface"],

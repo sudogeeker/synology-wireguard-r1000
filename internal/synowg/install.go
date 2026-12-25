@@ -527,6 +527,12 @@ func revoke(purge bool) (err error) {
 	if err := verifyRemoval(); err != nil {
 		return err
 	}
+	if err := verifyNoManualTunnels(); err != nil {
+		return err
+	}
+	if err := removeFile(quickDir); err != nil {
+		return err
+	}
 	enabled := exists(unitLink)
 	if err := systemctl("disable", unitName); err != nil {
 		return err

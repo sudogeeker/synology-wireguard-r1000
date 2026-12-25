@@ -68,7 +68,8 @@ wg show quick0 latest-handshakes | awk '$2>0 {ok=1} END {exit !ok}'
 wg-quick down /run/quick0.conf
 wg-quick down /run/quick0.conf
 test ! -e /sys/class/net/quick0
-test ! -e /run/synowg-quick.quick0
+test ! -e /run/synowg-quick/quick0.json
+if iptables -S | grep -q SWF; then exit 1; fi
 rm /run/quick0.conf
 echo "SYNOWG TEST native wg-quick handshake, bidirectional data and repeat up/down"
 peer ip link del wg1

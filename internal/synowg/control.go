@@ -195,6 +195,9 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		if err := verifyRemoval(); err != nil {
 			return Reply{Error: err.Error()}, 0
 		}
+		if err := verifyNoManualTunnels(); err != nil {
+			return Reply{Error: err.Error()}, 0
+		}
 		if err := s.m.stopAll(); err != nil {
 			return Reply{Error: err.Error()}, 0
 		}

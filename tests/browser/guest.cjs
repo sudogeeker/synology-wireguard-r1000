@@ -125,6 +125,7 @@ async function exercise(conn) {
       await entered();
       if (phase === "gui") {
         await page.getByRole("heading",{name:"初始化 WireGuard"}).waitFor();
+        await page.getByText("DS723+ · r1000 · DSM 7.4.1-90080-2 x86_64 4.4.302+").waitFor();
         assert.equal(await page.locator("nav button").count(),0);
         assert.equal(await page.locator(".setup pre").nth(1).innerText(),
             fs.readFileSync("artifacts/authorize.sh","utf8").trim());
@@ -192,7 +193,7 @@ async function exercise(conn) {
 
         // Files exist only in browser memory. The first contains a forbidden hook.
         const profile = ["[Interface]", "Address = 10.78.0.2/32", "PrivateKey = "+secrets[0],
-          "DNS = 10.78.0.1", "[Peer]", "PublicKey = "+serverKey, "PresharedKey = "+secrets[1],
+          "DNS = 10.78.0.1", "Table = off", "[Peer]", "PublicKey = "+serverKey, "PresharedKey = "+secrets[1],
           "AllowedIPs = 10.78.0.1/32", "Endpoint = server.test:51820", "PersistentKeepalive = 25"].join("\n");
         const upload = async raw => {
           await input("file").setInputFiles({name:"wg2.conf",mimeType:"text/plain",buffer:Buffer.from(raw)});
@@ -213,20 +214,26 @@ async function exercise(conn) {
         await button("Export without secrets").click();
         const saved = fs.readFileSync(await (await downloading).path(),"utf8");
         assert.ok(saved.includes("PublicKey = "+serverKey) && saved.includes("DNS = 10.78.0.1"));
+        assert.ok(saved.includes("Table = off"));
         assert.ok(!/PrivateKey|PresharedKey/i.test(saved) && !secrets.some(key => saved.includes(key)));
         await readyUI();
         await button("Edit").click();
         assert.equal(await input("psk").inputValue(),"");
+        const automatic = dialog.getByRole("checkbox",{name:"Add split routes for AllowedIPs"});
+        assert.equal(await automatic.isChecked(),false);
+        await automatic.check();
         await button("Add peer").click();
         await input("public").last().fill(key);
         await input("allowed").last().fill("10.78.0.3/32");
         await button("Save profile").click();
         await page.waitForFunction(() => state.interfaces[1]?.config.peers.length === 2);
+        assert.equal(latest.interfaces[1].config.noRoutes,false);
         await button("Edit").click();
         await button("Remove peer").last().click();
         await button("Save profile").click();
         await page.waitForFunction(() => state.interfaces[1]?.config.peers.length === 1);
         await button("Clear PSK").click();
+        await readyUI();
         await page.waitForFunction(() => state.interfaces[1]?.draft);
         await button("Restore last working profile").click();
         await page.waitForFunction(() => !state.interfaces[1]?.draft);

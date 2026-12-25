@@ -68,7 +68,7 @@ cat > "$units/lab-ssh.service" <<'EOF'
 Description=One explicitly requested SSH window inside the isolated VM
 ConditionPathExists=/run/lab.host
 [Service]
-ExecStart=/usr/sbin/dropbear -F -E -s -j -k -p 192.0.2.1:22 -r /run/lab.host
+ExecStart=/usr/sbin/dropbear -F -E -w -s -j -k -p 192.0.2.1:22 -r /run/lab.host
 SuccessExitStatus=1
 StandardError=tty
 EOF
@@ -109,7 +109,7 @@ printf 'Content-Type: text/plain\r\n\r\n'
 sha256sum | cut -d' ' -f1
 EOF
 chmod 0755 "$rd/srv/checksum.cgi"
-# The test SSH connection is already UID 0. sudo uses its shipped root policy and normal PAM account checks.
+# Keep the Debian sudoers policy and exercise its password-authenticated sudo group.
 for step in auth account password session; do
     echo "$step required pam_unix.so" > "$rd/etc/pam.d/common-$step"
 done

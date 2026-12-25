@@ -20,6 +20,8 @@ if [[ $# == 0 ]];then
     exit 0
 fi
 [[ $$ == 1 && $EUID == 0 && $1 != "$(readlink /proc/self/ns/net)" ]]
+IFS= read -r -t 10 lab_login
+exec </dev/null
 mount --make-rprivate /
 mount -t sysfs sysfs /sys
 mount -t tmpfs tmpfs /run
@@ -119,9 +121,8 @@ authorize() {
     echo ssh >&8
     stage "ssh open"
     awk '/^SYNOWG TEST ssh host/ {print "192.0.2.1", $5, $6}' "$log" | tr -d '\r' > "$work/known_hosts"
-    ssh -F /dev/null -T -o UserKnownHostsFile="$work/known_hosts" -o StrictHostKeyChecking=yes \
-        -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
-        -i "$work/admin.key" root@192.0.2.1 /bin/sh -eu < artifacts/authorize.sh
+    printf '%s\n' "$lab_login" | timeout 95 python3 tests/e2e/ssh.py
+    unset lab_login
     echo close >&8
     stage "one SSH initialization complete"
     ssh_closed

@@ -110,7 +110,12 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		if wg.Installed() {
 			reply.Code = "HELPER_OFFLINE"
 		}
-		if !reply.OK {
+		if reply.OK {
+			reply.System, err = wg.PlatformIdentity()
+			if err != nil {
+				reply.LastError = err.Error()
+			}
+		} else {
 			reply.Error = "Local administrator helper unavailable"
 		}
 	}

@@ -33,7 +33,7 @@ if [[ $phase == interop ]];then
     fetch tests/e2e/debs.lock
 fi
 rm -rf "${rd:?}/usr/share"
-cp "$sdk/usr/bin/"{ip,bash,nsenter,unshare} "$rd/usr/bin/"
+cp "$sdk/usr/bin/"{ip,bash,nsenter,unshare,flock} "$rd/usr/bin/"
 cp -L "$sdk/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" "$rd/lib64/"
 for lib in libc.so.6 libselinux.so.1 libbpf.so.1 libelf.so.1 libmnl.so.0 libcap.so.2 libpcre2-8.so.0 libz.so.1 libzstd.so.1 libtinfo.so.6; do
     cp -L "$sdk/usr/lib/x86_64-linux-gnu/$lib" "$rd/lib/"
@@ -44,7 +44,7 @@ ln -s xtables-legacy-multi "$rd/usr/sbin/iptables"
 ln -s xtables-legacy-multi "$rd/usr/sbin/ip6tables"
 cp build/out/{wg,wg-quick} "$rd/usr/bin/"
 if [[ $phase == native ]];then
-    cp build/out/synowg "$sdk/usr/bin/flock" "$rd/usr/bin/"
+    cp build/out/synowg "$rd/usr/bin/"
 fi
 modules=(ipv6 udp_tunnel ip6_udp_tunnel veth x_tables ip_tables iptable_filter ip6_tables ip6table_filter
     nf_conntrack nf_defrag_ipv4 nf_conntrack_ipv4 xt_conntrack nf_nat nf_nat_ipv4 iptable_nat
@@ -118,13 +118,19 @@ if [[ $phase != native ]]; then
 fi
 if [[ $phase == interop ]];then
     bash tests/e2e/prepare.sh
+    # Single-use, synthetic PAM credential for the disposable lab administrator.
+    # The guest gets only a shadow hash. Plaintext travels through a pipe to the test client.
+    lab_login=$(openssl rand -hex 24)
+    printf '%s\n' "$lab_login" | openssl passwd -6 -stdin > "$rd/lab-keys/admin.hash"
+    chmod 0600 "$rd/lab-keys/admin.hash"
 fi
 (
     cd "$rd"
     find . -print0 | cpio --null --owner=0:0 -o -H newc | gzip -1 | "$vm/ramdisk" "$vm/ramdisk.key" > "$vm/rd.gz"
 )
 if [[ $phase == interop ]];then
-    bash tests/e2e/run.sh
+    printf '%s\n' "$lab_login" | bash tests/e2e/run.sh
+    unset lab_login
     exit 0
 fi
 disk=$vm/volume.img
