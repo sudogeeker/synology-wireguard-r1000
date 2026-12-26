@@ -4,10 +4,10 @@
 
 ## 一鍵安裝
 
-適用於全新安裝或更新已啟動的 0001 至 0005。透過 LAN 以 DSM 管理員登入測試 NAS 的 SSH 終端機，複製整行執行。更新期間受管隧道會短暫中斷。[發行檔、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer)
+適用於全新安裝或更新已啟動的 0001 至 0005。透過 LAN 以 DSM 管理員登入測試 NAS 的 SSH 終端機，複製整行執行。更新期間受管隧道會短暫中斷。[發行檔、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/3c2250d48965683c16af3fef9ab821f6dc6bacf3)
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "0bfcbeab3bd703958e1a392f7db5e617018d5d3c4ee2a954cb07aeaeb770a560  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/3c2250d48965683c16af3fef9ab821f6dc6bacf3/SynoWG-install.sh; echo "0bfcbeab3bd703958e1a392f7db5e617018d5d3c4ee2a954cb07aeaeb770a560  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
 
 1. 指令使用 `curl` 經 HTTPS 下載固定版本的 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
@@ -60,7 +60,7 @@ SynoWG stage=status result=200
 
 ## 離線安裝與獨立驗證
 
-若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `0bfcbeab3bd703958e1a392f7db5e617018d5d3c4ee2a954cb07aeaeb770a560`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh)
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `0bfcbeab3bd703958e1a392f7db5e617018d5d3c4ee2a954cb07aeaeb770a560`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/3c2250d48965683c16af3fef9ab821f6dc6bacf3) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/3c2250d48965683c16af3fef9ab821f6dc6bacf3/SynoWG-install.sh)
 
 若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
 
