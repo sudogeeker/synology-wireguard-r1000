@@ -13,12 +13,12 @@
 從 LAN 以 DSM 管理員登入測試 NAS，複製整行執行。若 `sudo` 提示密碼，在 NAS 終端機輸入。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/f99ee49239204e791bb37f8951f9149ae0038bd9/SynoWG-install.sh; echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
 
 NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0005 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/f99ee49239204e791bb37f8951f9149ae0038bd9) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 

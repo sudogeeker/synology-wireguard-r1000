@@ -46,6 +46,12 @@ QEMU 執行從 Synology GPL 90080 原始碼重建的 x86_64 `4.4.302+` 核心，
 | `bin/synowg` | `8e5838513ef418d9be5601edf3dd7c1215aeef22bd5f5c4d4533b3732bc723f5` |
 | `wireguard.ko` | `c6e40e63a39b5c948620e21a93853158d2c0fe8071e8aa2ac6a4138e0d615b34` |
 
+## 0005 公開檔案與開機驗證
+
+固定提交下的九項交付檔、清單及簽章都已從公開 HTTPS 取回，逐項比對 SHA-256 及 Ed25519 簽章。安裝器為 3,403,276 bytes，SPK 為 2,508,800 bytes。已核對原始碼封存內的 115 份專案檔案及兩份 WireGuard 原始碼封存。使用已驗證的原生編譯輸入重建 CLI、CGI 並打包，八項輸出逐位元組相符。[固定交付檔](https://github.com/sudogeeker/synology-wireguard-r1000/tree/f99ee49239204e791bb37f8951f9149ae0038bd9) · [發行原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/5820092b7ee0b359ab4b6659812a0bee2357c9ab)
+
+GUI 明確開啟自啟後，使用同一隔離磁碟連續兩次開機。兩次均於管理員操作前由獨立 Peer 驗證握手、雙向傳輸與 NAS 測試服務。第二次以 GUI 關閉自啟，現有介面維持啟動，再次開機時確認隧道停用。此組使用測試服務單元與模擬套件生命週期。
+
 ## 使用者提供的 0003 實機結果
 
 使用者從 0002 更新至 0003，安裝器核對過更新前後的 CGI、SDK 權限程式和套件內管理程式摘要。桌面連結及 http 讀取檢查成功，匿名圖示 200，匿名 CGI 403。已登入的管理員開啟 SynoWG 後，短時觀察器依序回報 `cgi_enter=1`、`dsm_exit=7`。這證實請求進入 CGI，通過有效 UID 與必要環境檢查後，DSM `authenticate.cgi` 回傳 7。該次流程在判斷管理員群組與應用程式規則之前結束。
