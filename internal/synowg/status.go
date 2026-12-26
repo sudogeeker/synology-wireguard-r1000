@@ -3,6 +3,7 @@ package synowg
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ type PeerState struct {
 }
 
 type reachability struct {
+	Target string `json:"target,omitempty"`
 	At     int64  `json:"at"`
 	Result string `json:"result"`
 	alias  string
@@ -35,25 +37,25 @@ func (r reachability) fresh() bool {
 }
 
 type Status struct {
-	Name        string       `json:"name"`
-	Revision    string       `json:"revision,omitempty"`
-	Type        string       `json:"type"`
-	Up          bool         `json:"up"`
-	ListenPort  int          `json:"listenPort,omitempty"`
-	Enabled     bool         `json:"enabled"`
-	Verified    bool         `json:"verified"`
-	Draft       bool         `json:"draft"`
-	Pending     int64        `json:"pending"`
-	Retry       int64        `json:"retry,omitempty"`
-	PublicKey   string       `json:"publicKey,omitempty"`
-	Config      *Config      `json:"config,omitempty"`
-	Live        *Config      `json:"live,omitempty"`
-	Server      string       `json:"server,omitempty"`
-	Peers       []PeerState  `json:"peers,omitempty"`
-	Service     reachability `json:"service"`
-	Error       string       `json:"error,omitempty"`
-	Backups     []string     `json:"backups,omitempty"`
-	CanRollback bool         `json:"canRollback"`
+	Name            string       `json:"name"`
+	Revision        string       `json:"revision,omitempty"`
+	Type            string       `json:"type"`
+	Up              bool         `json:"up"`
+	ListenPort      int          `json:"listenPort,omitempty"`
+	Enabled         bool         `json:"enabled"`
+	Verified        bool         `json:"verified"`
+	Draft           bool         `json:"draft"`
+	WatchdogMinutes uint16       `json:"watchdogMinutes"`
+	PortChangedAt   int64        `json:"portChangedAt,omitempty"`
+	Retry           int64        `json:"retry,omitempty"`
+	PublicKey       string       `json:"publicKey,omitempty"`
+	Config          *Config      `json:"config,omitempty"`
+	Live            *Config      `json:"live,omitempty"`
+	Server          string       `json:"server,omitempty"`
+	Peers           []PeerState  `json:"peers,omitempty"`
+	Service         reachability `json:"service"`
+	Error           string       `json:"error,omitempty"`
+	Backups         []string     `json:"backups,omitempty"`
 }
 
 func handshakeState(stamp, now int64) string {
@@ -67,12 +69,8 @@ func handshakeState(stamp, now int64) string {
 }
 
 // Query only public selectors. Neither "showconf" nor "dump" may enter the status path.
-func (m *manager) peerStats(name string) ([]PeerState, error) {
+func (m *manager) latestHandshakes(name string) (map[string]int64, error) {
 	times, err := m.cmd("wg", "show", name, "latest-handshakes")
-	if err != nil {
-		return nil, err
-	}
-	transfers, err := m.cmd("wg", "show", name, "transfer")
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +88,22 @@ func (m *manager) peerStats(name string) ([]PeerState, error) {
 			return nil, errors.New("invalid handshake time")
 		}
 		stamps[f[0]] = stamp
+	}
+	return stamps, nil
+}
+
+func hasHandshake(peers []PeerState) bool {
+	return slices.ContainsFunc(peers, func(p PeerState) bool { return p.State == "recent" })
+}
+
+func (m *manager) peerStats(name string) ([]PeerState, error) {
+	stamps, err := m.latestHandshakes(name)
+	if err != nil {
+		return nil, err
+	}
+	transfers, err := m.cmd("wg", "show", name, "transfer")
+	if err != nil {
+		return nil, err
 	}
 	var states []PeerState
 	for _, line := range strings.Split(transfers, "\n") {
@@ -130,7 +144,7 @@ func (m *manager) inspect(name string, s *Status) error {
 	s.Enabled = p.Enabled
 	s.Verified = p.Verified
 	s.Draft = p.Draft != nil
-	s.CanRollback = p.Previous != nil || s.Draft
+	s.WatchdogMinutes = p.WatchdogMinutes
 	for _, b := range p.Backups {
 		s.Backups = append(s.Backups, b.ID)
 	}
@@ -139,7 +153,7 @@ func (m *manager) inspect(name string, s *Status) error {
 		return err
 	}
 	if j != nil {
-		s.Pending = j.TrialUntil
+		s.PortChangedAt = j.PortChangedAt
 	}
 	if state := m.wanted[name]; !state.next.IsZero() {
 		s.Retry = state.next.Unix()
@@ -164,7 +178,7 @@ func (m *manager) inspect(name string, s *Status) error {
 			return errors.New("invalid kernel listen port")
 		}
 	}
-	if s.Up && p.Draft != nil && !j.Draft {
+	if s.Up && p.Draft != nil {
 		s.Live, err = p.Current.config(name)
 		if err != nil {
 			return err
@@ -174,6 +188,7 @@ func (m *manager) inspect(name string, s *Status) error {
 	if err != nil {
 		return err
 	}
+	s.Verified = s.Verified || s.Up && hasHandshake(s.Peers)
 	if r := m.reach[name]; s.Up && r.alias == j.Alias {
 		s.Service = r
 	}
@@ -193,6 +208,9 @@ func (m *manager) status(history bool) (Reply, error) {
 		s := Status{Name: name}
 		if history {
 			s.Error = m.failures[name]
+			if w := m.watches[name]; w != nil && s.Error == "" {
+				s.Error = w.failure
+			}
 		}
 		if err = m.inspect(name, &s); err != nil {
 			s.Error = err.Error()
@@ -203,7 +221,7 @@ func (m *manager) status(history bool) (Reply, error) {
 }
 
 // Doctor reports the current checks independently of historical failures. Reading
-// candidate routes here must not renew or replace a user's confirmation ticket.
+// candidate routes here must not renew or replace a user's preview token.
 func (m *manager) doctor() (Reply, error) {
 	preflight := m.checked()
 	result, err := m.status(false)
@@ -244,7 +262,7 @@ func (m *manager) doctor() (Reply, error) {
 	return result, errors.Join(failures...)
 }
 
-func (m *manager) testService(name string, p *profile) error {
+func (m *manager) testService(name string, p *profile, target string) error {
 	j, err := m.readJournal(name)
 	if err != nil {
 		return err
@@ -254,15 +272,18 @@ func (m *manager) testService(name string, p *profile) error {
 		return errors.New("no active owned kernel link")
 	}
 	current := p.Current
-	if j.Draft {
-		current = p.candidate()
+	if target != "" {
+		current.Target = target
+	}
+	if current.Target == "" {
+		return errors.New("choose a tunnel address for this test")
 	}
 	c, err := current.config(name)
 	if err != nil {
 		return err
 	}
 	probeErr := m.serviceProbe(name, c)
-	observation := reachability{At: time.Now().Unix(), Result: "unknown", alias: j.Alias}
+	observation := reachability{Target: c.Target, At: time.Now().Unix(), Result: "unknown", alias: j.Alias}
 	defer func() { m.reach[name] = observation }()
 	if err := m.verifyHandshake(name, c); err != nil {
 		switch err {

@@ -2,7 +2,6 @@ package synowg
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +15,7 @@ type Request struct {
 	Revision string   `json:"revision,omitempty"`
 	Config   string   `json:"config,omitempty"`
 	Target   string   `json:"target,omitempty"`
+	Minutes  *uint16  `json:"minutes,omitempty"`
 	Gateway  *Gateway `json:"gateway,omitempty"`
 	Peer     string   `json:"peer,omitempty"`
 	ID       string   `json:"id,omitempty"`
@@ -25,23 +25,22 @@ type Request struct {
 }
 
 type Reply struct {
-	OK              bool     `json:"ok"`
-	Error           string   `json:"error,omitempty"`
-	Code            string   `json:"code,omitempty"`
-	Version         string   `json:"version,omitempty"`
-	Installed       bool     `json:"installed"`
-	Active          bool     `json:"active"`
-	Module          bool     `json:"moduleReady"`
-	Now             int64    `json:"now,omitempty"`
-	System          string   `json:"system,omitempty"`
-	LastError       string   `json:"lastError,omitempty"`
-	Interfaces      []Status `json:"interfaces,omitempty"`
-	Routes          []string `json:"routes,omitempty"`
-	Token           string   `json:"token,omitempty"`
-	Text            string   `json:"text,omitempty"`
-	ID              string   `json:"id,omitempty"`
-	FailedRelease   string   `json:"failedRelease,omitempty"`
-	PreviousRelease string   `json:"previousRelease,omitempty"`
+	OK            bool     `json:"ok"`
+	Error         string   `json:"error,omitempty"`
+	Code          string   `json:"code,omitempty"`
+	Version       string   `json:"version,omitempty"`
+	Installed     bool     `json:"installed"`
+	Active        bool     `json:"active"`
+	Module        bool     `json:"moduleReady"`
+	Now           int64    `json:"now,omitempty"`
+	System        string   `json:"system,omitempty"`
+	LastError     string   `json:"lastError,omitempty"`
+	Interfaces    []Status `json:"interfaces,omitempty"`
+	Routes        []string `json:"routes,omitempty"`
+	Token         string   `json:"token,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	FailedRelease string   `json:"failedRelease,omitempty"`
 }
 
 type preview struct {
@@ -70,6 +69,7 @@ type manager struct {
 	reach             map[string]reachability
 	failures          map[string]string
 	wanted            map[string]retry
+	watches           map[string]*portWatch
 	booted            bool
 }
 
@@ -78,6 +78,7 @@ func newManager(s *store, bin string, ko []byte) *manager {
 		store: s, bin: bin, expectedModule: ko, run: commands(bin),
 		previews: make(map[string]preview), reach: make(map[string]reachability),
 		failures: make(map[string]string), wanted: make(map[string]retry),
+		watches: make(map[string]*portWatch),
 	}
 	m.platform = PlatformIdentity
 	m.module = m.loadModule
@@ -95,7 +96,7 @@ func (m *manager) checked() error {
 	return err
 }
 
-func (m *manager) staged(name string, p *profile, c *Config) error {
+func (m *manager) saveConfig(name string, p *profile, c *Config, running bool) error {
 	if err := c.Validate(name); err != nil {
 		return err
 	}
@@ -122,6 +123,9 @@ func (m *manager) staged(name string, p *profile, c *Config) error {
 			return errors.New("existing interface name is in use")
 		}
 		p = &profile{Current: next}
+	} else if !running && !p.Enabled {
+		p.Current = next
+		p.Draft = nil
 	} else if reflect.DeepEqual(next, p.Current) {
 		p.Draft = nil
 	} else {
@@ -136,9 +140,6 @@ func (m *manager) edit(req Request, p *profile) error {
 	j, err := m.readJournal(name)
 	if err != nil {
 		return err
-	}
-	if j != nil && j.TrialUntil != 0 {
-		return errors.New("confirm or cancel the pending connection first")
 	}
 	var c *Config
 	if p != nil {
@@ -189,6 +190,9 @@ func (m *manager) edit(req Request, p *profile) error {
 		}
 		next.Gateway = req.Gateway
 		next.Target = req.Target
+		if req.Action == "edit" && next.Target == "" {
+			next.Target = c.Target
+		}
 		c = next
 	case "peer-set":
 		if len(req.Config) > maxConfig || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Config)), "[peer]") {
@@ -223,10 +227,6 @@ func (m *manager) edit(req Request, p *profile) error {
 			if req.Action == "peer-clear-psk" {
 				c.Peers[i].PresharedKey = ""
 			} else {
-				_, _, key, _ := c.probeTarget()
-				if key == old.PublicKey {
-					c.Target = ""
-				}
 				c.Peers = append(c.Peers[:i], c.Peers[i+1:]...)
 			}
 			break
@@ -238,21 +238,12 @@ func (m *manager) edit(req Request, p *profile) error {
 		c.Gateway = req.Gateway
 	case "endpoint":
 		c.Gateway = nil
-	case "target":
-		c.Target = req.Target
-	case "restore", "rollback":
+	case "restore":
 		var selected *Settings
-		if req.Action == "rollback" {
-			if p.Draft != nil {
-				selected = &p.Current
-			} else {
-				selected = p.Previous
-			}
-		} else {
-			for _, b := range p.Backups {
-				if b.ID == req.ID {
-					selected = &b.Settings
-				}
+		for _, b := range p.Backups {
+			if b.ID == req.ID {
+				selected = &b.Settings
+				break
 			}
 		}
 		if selected == nil {
@@ -263,7 +254,13 @@ func (m *manager) edit(req Request, p *profile) error {
 			return err
 		}
 	}
-	return m.staged(name, p, c)
+	// A saved diagnostic address must never block replacing or removing its peer.
+	if req.Target == "" && c.Target != "" {
+		if _, _, _, err := c.probeTarget(); err != nil {
+			c.Target = ""
+		}
+	}
+	return m.saveConfig(name, p, c, j != nil)
 }
 
 func (m *manager) preview(name string, p *profile) (Reply, error) {
@@ -301,11 +298,8 @@ func (m *manager) up(req Request, p *profile) error {
 	if err != nil {
 		return err
 	}
-	if j != nil && j.Complete && l.up && (req.Action == "up" || j.TrialUntil != 0) && (p.Draft == nil || j.Draft) {
+	if j != nil && j.Complete && l.up && req.Action == "up" && p.Draft == nil {
 		return nil
-	}
-	if j != nil && j.TrialUntil != 0 {
-		return errors.New("confirm or cancel the pending connection first")
 	}
 	ticket, ok := m.previews[name]
 	if !ok || ticket.token != req.Token || time.Now().After(ticket.until) {
@@ -319,16 +313,17 @@ func (m *manager) up(req Request, p *profile) error {
 	if len(c.Peers) == 0 {
 		return errors.New("add a peer before connecting")
 	}
-	if c.Target == "" {
-		return errors.New("set a tunnel test address before connecting")
-	}
 	if err = m.checked(); err != nil {
 		return err
 	}
-	restore := l.up && p.Verified
 	if j != nil {
 		if _, err = m.routes(c, name); err != nil {
 			return err
+		}
+		if c.Gateway != nil {
+			if err = m.prepareLAN(name, &journal{Gateway: c.Gateway}); err != nil {
+				return err
+			}
 		}
 		if err = m.drop(name, j); err != nil {
 			return err
@@ -336,11 +331,12 @@ func (m *manager) up(req Request, p *profile) error {
 	}
 	delete(m.reach, name)
 	delete(m.wanted, name)
-	trial := p.Draft != nil || !p.Verified
-	err = m.startLink(name, c, trial, p.Draft != nil, restore)
-	if err != nil {
-		if restore {
-			err = errors.Join(err, m.restoreOrRetry(name, p))
+	if err = m.applyDraft(name, p); err != nil {
+		return err
+	}
+	if err = m.startLink(name, c, p.WatchdogMinutes); err != nil {
+		if p.Enabled {
+			m.later(name, err)
 		}
 		return err
 	}
@@ -348,117 +344,26 @@ func (m *manager) up(req Request, p *profile) error {
 	return nil
 }
 
-func (m *manager) restoreLink(name string, p *profile) error {
-	if !p.Verified {
-		return errors.New("no verified configuration available")
+// The selected profile survives DNS errors, idle peers and service restarts.
+func (m *manager) applyDraft(name string, p *profile) error {
+	if p.Draft == nil {
+		return nil
 	}
-	c, err := p.Current.config(name)
-	if err != nil {
-		return err
-	}
-	if j, err := m.readJournal(name); err != nil || j != nil {
-		return errors.New("cleanup required before recovery")
-	}
-	if err = m.startLink(name, c, false, false, false); err != nil {
-		return err
-	}
-	m.wanted[name] = retry{}
-	return nil
-}
-
-func (m *manager) restoreOrRetry(name string, p *profile) error {
-	if err := m.restoreLink(name, p); err != nil {
-		m.later(name, err)
-		return fmt.Errorf("previous profile recovery pending: %w", err)
-	}
-	return nil
+	p.Current = *p.Draft
+	p.Draft = nil
+	return m.store.save(name, p)
 }
 
 func (m *manager) stop(name string) error {
 	delete(m.wanted, name)
 	delete(m.previews, name)
+	delete(m.watches, name)
 	delete(m.reach, name)
 	j, err := m.readJournal(name)
 	if err != nil {
 		return err
 	}
 	return m.drop(name, j)
-}
-
-func (m *manager) cancel(name string, j *journal) error {
-	if j == nil || j.TrialUntil == 0 {
-		return nil
-	}
-	if err := m.stop(name); err != nil {
-		return err
-	}
-	if j.RestorePrevious {
-		p, err := m.store.load(name)
-		if err != nil {
-			return err
-		}
-		return m.restoreOrRetry(name, p)
-	}
-	return nil
-}
-
-func (m *manager) confirm(name string, p *profile) error {
-	j, err := m.readJournal(name)
-	if err != nil {
-		return err
-	}
-	if j == nil {
-		return errors.New("interface is down")
-	}
-	if j.TrialUntil == 0 && p.Verified {
-		return nil
-	}
-	if j.TrialUntil <= time.Now().Unix() {
-		return errors.Join(errors.New("confirmation expired"), m.cancel(name, j))
-	}
-	if !m.reach[name].fresh() || m.reach[name].alias != j.Alias {
-		return errors.New("test the peer service and verify a fresh handshake first")
-	}
-	l, err := m.verifyLink(name, j)
-	if err != nil || !l.up {
-		return errors.New("interface is down")
-	}
-	c, err := p.candidate().config(name)
-	if err != nil {
-		return err
-	}
-	if err = m.verifyNetwork(name, j, c); err != nil {
-		return err
-	}
-	if err = m.verifyHandshake(name, c); err != nil {
-		return err
-	}
-	if j.TrialUntil <= time.Now().Unix() {
-		return errors.Join(errors.New("confirmation expired"), m.cancel(name, j))
-	}
-	if j.Draft {
-		if p.Draft == nil {
-			return errors.New("pending configuration missing")
-		}
-		if p.Verified {
-			old := p.Current
-			p.Previous = &old
-		}
-		p.Current = *p.Draft
-		p.Draft = nil
-		p.Enabled = false
-	}
-	p.Verified = true
-	p.ConfirmedAlias = j.Alias
-	if err = m.store.save(name, p); err != nil {
-		return err
-	}
-	j.commit()
-	if err = m.writeJournal(name, j); err != nil {
-		// readJournal can reconstruct this state from the atomic profile commit.
-		m.store.event(name, "journal-sync", false)
-	}
-	return nil
 }
 
 var errChanged = errors.New("profile changed since it was opened, reload before saving")
@@ -491,34 +396,49 @@ func (m *manager) routeRequest(req Request) (Reply, error) {
 	switch req.Action {
 	case "down":
 		return Reply{}, m.stop(name)
-	case "new", "import", "edit", "peer-set", "peer-remove", "peer-clear-psk", "gateway", "endpoint", "target", "rollback", "restore":
+	case "new", "import", "edit", "peer-set", "peer-remove", "peer-clear-psk", "gateway", "endpoint", "restore":
 		return Reply{}, m.edit(req, p)
 	case "preview":
 		return m.preview(name, p)
 	case "up", "restart":
 		return Reply{}, m.up(req, p)
 	case "test":
-		return Reply{}, m.testService(name, p)
-	case "confirm":
-		return Reply{}, m.confirm(name, p)
-	case "cancel":
-		j, err := m.readJournal(name)
-		if err != nil {
+		return Reply{}, m.testService(name, p, req.Target)
+	case "target":
+		p.Current.Target = req.Target
+		if err = m.store.save(name, p); err != nil {
 			return Reply{}, err
 		}
-		return Reply{}, m.cancel(name, j)
+		delete(m.reach, name)
+		return Reply{}, nil
+	case "watchdog":
+		return Reply{}, m.configureWatch(name, p, req.Minutes)
 	case "enable", "disable":
 		j, err := m.readJournal(name)
 		if err != nil {
 			return Reply{}, err
 		}
 		enable := req.Action == "enable"
-		if enable && (!p.Verified || p.Draft != nil || j != nil && j.TrialUntil != 0) {
-			return Reply{}, errors.New("verify and confirm the current profile before enabling boot")
-		}
-		if enable {
-			if _, err = m.verifyLink(name, j); err != nil {
+		if enable && !p.Enabled {
+			if p.Draft != nil {
+				return Reply{}, errors.New("apply the saved changes before enabling boot")
+			}
+			l, err := m.verifyLink(name, j)
+			if err != nil {
 				return Reply{}, err
+			}
+			if !p.Verified {
+				if j == nil || !l.up || !j.Complete {
+					return Reply{}, errNoHandshake
+				}
+				peers, err := m.peerStats(name)
+				if err != nil {
+					return Reply{}, err
+				}
+				if !hasHandshake(peers) {
+					return Reply{}, errNoHandshake
+				}
+				p.Verified = true
 			}
 		}
 		changeJournal := j != nil && j.Recover != enable
@@ -544,7 +464,7 @@ func (m *manager) routeRequest(req Request) (Reply, error) {
 		return Reply{}, nil
 	case "backup":
 		id := time.Now().UTC().Format("20060102T150405.000000000Z")
-		p.Backups = append(p.Backups, snapshot{ID: id, Settings: p.Current})
+		p.Backups = append(p.Backups, snapshot{ID: id, Settings: p.candidate()})
 		if len(p.Backups) > 8 {
 			p.Backups = p.Backups[1:]
 		}
@@ -606,7 +526,7 @@ func (m *manager) handle(req Request) (result Reply) {
 		result.Error = err.Error()
 		if errors.Is(err, errChanged) {
 			result.Code = "PROFILE_CHANGED"
-		} else if validName(req.Name) {
+		} else if validName(req.Name) && req.Action != "test" {
 			m.failures[req.Name] = err.Error()
 		}
 	} else if req.Action != "status" && req.Action != "preview" {

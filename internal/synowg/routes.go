@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type route struct {
@@ -156,22 +155,22 @@ func (m *manager) routes(c *Config, owned string) ([]string, error) {
 }
 
 type journal struct {
-	Alias           string
-	QuickDigest     string `json:",omitempty"`
-	Index           int
-	Gateway         *Gateway
-	LANIndex        int
-	RestoreLAN      bool
-	LANFilter       string `json:",omitempty"`
-	GlobalForward   string
-	FilterOwned     bool
-	IPv6Owned       bool
-	NATOwned        bool
-	Complete        bool
-	TrialUntil      int64
-	RestorePrevious bool
-	Draft           bool
-	Recover         bool
+	Alias         string
+	QuickDigest   string `json:",omitempty"`
+	Index         int
+	Gateway       *Gateway
+	LANIndex      int
+	RestoreLAN    bool
+	LANFilter     string `json:",omitempty"`
+	GlobalForward string
+	FilterOwned   bool
+	IPv6Owned     bool
+	NATOwned      bool
+	Complete      bool
+	LegacyDraft   bool  `json:"Draft,omitempty"`
+	WatchSince    int64 `json:",omitempty"`
+	PortChangedAt int64 `json:",omitempty"`
+	Recover       bool
 }
 
 func (m *manager) journalPath(name string) string { return filepath.Join(m.store.run, name+".json") }
@@ -196,19 +195,7 @@ func (m *manager) readJournal(name string) (*journal, error) {
 		j.LANFilter != "" && (!j.RestoreLAN || j.Gateway == nil || !lanChain.MatchString(j.LANFilter)) {
 		return nil, errors.New("invalid ownership journal")
 	}
-	if j.TrialUntil != 0 && j.Complete {
-		p, err := m.store.load(name)
-		if err == nil && p.Verified && p.ConfirmedAlias == j.Alias {
-			j.commit()
-		}
-	}
 	return &j, nil
-}
-
-func (j *journal) commit() {
-	j.Draft = false
-	j.TrialUntil = 0
-	j.RestorePrevious = false
 }
 
 func (m *manager) drop(name string, j *journal) error {
@@ -220,6 +207,7 @@ func (m *manager) drop(name string, j *journal) error {
 	// have its name. Find our index and recheck the alias before touching it.
 	conflict := err
 	delete(m.reach, name)
+	delete(m.watches, name)
 	if l.index != j.Index {
 		devices, lookup := net.Interfaces()
 		if lookup != nil {
@@ -337,9 +325,6 @@ func (m *manager) configure(name string, c *Config, j *journal) error {
 	if err = m.verifyNetwork(name, j, c); err != nil {
 		return err
 	}
-	if j.TrialUntil != 0 {
-		j.TrialUntil = time.Now().Add(2 * time.Minute).Unix()
-	}
 	j.Complete = true
 	return m.writeJournal(name, j)
 }
@@ -453,7 +438,7 @@ func (m *manager) verifyNetwork(name string, j *journal, c *Config) error {
 	return nil
 }
 
-func (m *manager) startLink(name string, c *Config, trial, draft, restore bool) error {
+func (m *manager) startLink(name string, c *Config, minutes uint16) error {
 	if err := m.store.space(); err != nil {
 		return err
 	}
@@ -463,15 +448,13 @@ func (m *manager) startLink(name string, c *Config, trial, draft, restore bool) 
 	if l, err := m.link(name); err != nil || l.index != 0 {
 		return errors.New("existing interface name is in use")
 	}
-	j := &journal{Alias: "synowg-" + nonce(), Gateway: c.Gateway, Draft: draft, RestorePrevious: restore, Recover: true}
-	if trial {
-		j.TrialUntil = time.Now().Add(2 * time.Minute).Unix()
-	}
+	j := &journal{Alias: "synowg-" + nonce(), Gateway: c.Gateway, Recover: true}
 	if err := m.configure(name, c, j); err != nil {
 		if j.Index != 0 {
 			err = errors.Join(err, m.drop(name, j))
 		}
 		return err
 	}
+	m.setWatch(name, minutes)
 	return nil
 }

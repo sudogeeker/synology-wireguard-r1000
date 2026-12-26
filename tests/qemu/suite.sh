@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 vm=build/work/vm
 test -x "$vm/ramdisk"
 if (( $# == 0 ));then
-    set -- native installer upgrade install incompatible delay gateway trial gui boot1 gui2 disabled guirevoke removed
+    set -- native installer upgrade install incompatible delay gateway watchdog gui boot1 gui2 disabled guirevoke removed
 fi
 for phase;do
     [[ $phase =~ ^[a-z0-9]+$ ]] || exit 2

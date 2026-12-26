@@ -33,8 +33,13 @@ func (r Request) valid() bool {
 	switch r.Action {
 	case "new", "import", "edit":
 		r.Config, r.Target, r.Gateway = "", "", nil
-	case "target":
+	case "target", "test":
 		r.Target = ""
+	case "watchdog":
+		if r.Minutes == nil || r.Name == "" {
+			return false
+		}
+		r.Minutes = nil
 	case "gateway":
 		r.Gateway = nil
 	case "peer-set":
@@ -49,12 +54,12 @@ func (r Request) valid() bool {
 		r.Confirm = ""
 	case "upgrade":
 		r.Update = nil
-	case "status", "doctor", "logs", "preflight", "package-start", "package-stop", "helper-rollback",
-		"preview", "down", "test", "confirm", "cancel", "enable", "disable", "export", "backup", "rollback", "endpoint":
+	case "status", "doctor", "logs", "preflight", "package-start", "package-stop",
+		"preview", "down", "enable", "disable", "export", "backup", "endpoint":
 	default:
 		return false
 	}
-	return r.Config == "" && r.Target == "" && r.Gateway == nil && r.Peer == "" &&
+	return r.Config == "" && r.Target == "" && r.Minutes == nil && r.Gateway == nil && r.Peer == "" &&
 		r.Token == "" && r.ID == "" && r.Confirm == "" && r.Update == nil
 }
 
@@ -177,7 +182,7 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 			return denied, 0
 		}
 		switch req.Action {
-		case "backup", "restore", "upgrade", "helper-rollback", "revoke", "remove":
+		case "backup", "restore", "upgrade", "revoke", "remove":
 			if !stepUp(s.approvals, user, in.Session, req, time.Now()) {
 				return Reply{Code: "LOGIN_AGAIN", Error: "sign in again to DSM and repeat within five minutes"}, 0
 			}
@@ -209,7 +214,7 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 			return Reply{OK: true}, purgeExit
 		}
 		return Reply{OK: true}, revokeExit
-	case "upgrade", "helper-rollback":
+	case "upgrade":
 		if !active {
 			return Reply{Error: "start the package before updating"}, 0
 		}
@@ -226,7 +231,6 @@ func (s *server) transact(cred *syscall.Ucred, in envelope) (Reply, int) {
 		reply := s.m.handle(req)
 		if state, err := readReleases(); err == nil {
 			reply.FailedRelease = state.Failed
-			reply.PreviousRelease = state.Previous
 		}
 		return reply, 0
 	default:
@@ -362,10 +366,10 @@ func (i Installation) Serve() (int, error) {
 			err = m.stopAll()
 			s.mu.Unlock()
 			return 0, err
-		case now := <-ticker.C:
+		case <-ticker.C:
 			s.mu.Lock()
 			if !s.closing {
-				m.tick(s.running(), now)
+				m.tick(s.running(), time.Now())
 			}
 			s.mu.Unlock()
 		}
@@ -413,13 +417,13 @@ func superviseOnce(r *releases) (int, error) {
 	}
 	next := *r
 	if r.Pending != "" {
-		next.Active, next.Previous, next.Pending = version, r.Active, ""
+		next.Active, next.Highest, next.Pending = version, version, ""
 		next.Failed = ""
-		if releaseNumber(version) > releaseNumber(r.Highest) {
-			next.Highest = version
-		}
-		if err = useVersion(version); err == nil {
-			err = next.save()
+		// Commit only after the candidate passed its startup checks. From
+		// here on a restart must keep this version, even if the pipe breaks.
+		if err = next.save(); err == nil {
+			*r = next
+			err = useVersion(version)
 		}
 		if err != nil {
 			_ = child.Process.Kill()
@@ -432,7 +436,6 @@ func superviseOnce(r *releases) (int, error) {
 		_ = child.Wait()
 		return 1, err
 	}
-	*r = next
 	err = child.Wait()
 	if child.ProcessState == nil {
 		return 1, err
@@ -452,15 +455,18 @@ func Supervise() error {
 		if err != nil {
 			return err
 		}
+		// Complete a previously committed activation interrupted before the
+		// CLI symlink was updated.
+		if link, _ := os.Readlink(current); link != r.Active {
+			if err = useVersion(r.Active); err != nil {
+				return err
+			}
+		}
 		code, err := superviseOnce(&r)
 		if r.Pending != "" {
-			if r.Pending != r.Previous {
-				_ = os.RemoveAll(installDir + "/" + r.Pending)
-			}
+			// The candidate failed before activation. Discard only staging.
+			_ = os.RemoveAll(installDir + "/" + r.Pending)
 			r.Failed, r.Pending = r.Pending, ""
-			if e := useVersion(r.Active); e != nil {
-				return e
-			}
 			if e := r.save(); e != nil {
 				return e
 			}

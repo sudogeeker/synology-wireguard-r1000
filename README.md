@@ -4,21 +4,21 @@
 
 在 **Synology DS723+** 上用 Linux 核心執行 WireGuard，從 DSM 主選單或 `synowg` 管理多條隧道。預設由 NAS 主動連到既有公網 WireGuard 伺服器。NAS 沿用 DSM 的預設閘道及 DNS，只加入經核對的分流路由。選用的 IPv4 Gateway 可將指定來源轉送至直連 LAN，並選擇是否做 NAT。
 
-**1.0.0-0005** 將各隧道的握手、收發量、實際 UDP 埠、服務測試與開機自啟放在同一頁。Endpoint 和 ListenPort 均可留空。使用者已在 DS723+ 上開啟 0004 的管理頁，0005 的實機驗收仍待完成。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
+**1.0.0-0006** 可為每條隧道設定握手逾時自動換埠。連線只需預覽路由並套用，首次握手後可選擇開機自啟。測試服務改為按需執行。使用者已在 DS723+ 開啟 0004 的管理頁，0006 尚待實機驗收。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
 
 ## 一鍵安裝
 
-同一行可全新安裝或從 0001 至 0004 升級，含本機管理工具授權。更新會短暫停用受管隧道。
+同一行可全新安裝或從 0001 至 0005 升級，含本機管理工具授權。更新會短暫停用受管隧道。
 
 從 LAN 以 DSM 管理員登入測試 NAS，複製整行執行。若 `sudo` 提示密碼，在 NAS 終端機輸入。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/f99ee49239204e791bb37f8951f9149ae0038bd9/SynoWG-install.sh; echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "0bfcbeab3bd703958e1a392f7db5e617018d5d3c4ee2a954cb07aeaeb770a560  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
 
-NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0005 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
+NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0006 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/f99ee49239204e791bb37f8951f9149ae0038bd9) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 
@@ -35,16 +35,27 @@ NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安
 
 ![繁中管理頁顯示實驗室的核心介面、Peer 握手、RX、TX、服務測試和自啟狀態](docs/images/connected.png)
 
-畫面取自 Chromium 連到隔離客體內的 SPK。位址、握手與流量均來自測試隧道。[手機版畫面](docs/images/mobile.png)
+畫面取自 Chromium 連到隔離客體內的 SPK。位址、握手與流量均來自測試隧道。[手機版畫面](docs/images/mobile.png) · [自動換埠設定](docs/images/watchdog.png)
 
 ## 隧道設定
 
 1. 建立 `wg0` 並儲存隧道位址。NAS 本機產生金鑰後，從「公鑰」複製公鑰或伺服器 Peer 片段。也能直接匯入標準 `.conf`。
 2. 按「新增對端」，填入公鑰與 AllowedIPs。NAS 主動連出時填 Endpoint，新對端預設 Keepalive 25 秒。留空 Endpoint 時，由對端先連入。監聽埠留空時由核心自動選擇，啟動後在介面名稱下方查看 UDP 埠號。
-3. 按「立即連線」，選擇隧道內測試目標並預覽路由。第一次連線及變更設定後，在 **120 秒內**按「測試服務」與「確認變更」。驗證後可開啟「開機自啟」。
-4. 在「對端」點選一列查看公鑰與握手時間。「備份與復原」提供加密備份、還原、去密匯出與刪除。關閉自啟會停止重試，「斷線」立即移除受管介面。[操作步驟](docs/INSTALL.md#從-gui-建立與驗證)
+3. 按「立即連線」，核對路由並套用。介面啟動後可關閉管理頁。看到近期握手及收發量後，可開啟「開機自啟」。若要測試指定 IP 或 TCP 埠，點選「測試服務」。
+4. 從「對端」查看各 Peer 的握手與流量。「備份」可建立加密備份、還原指定備份、去密匯出或刪除隧道。[操作步驟](docs/INSTALL.md#從-gui-建立與驗證)
 
-SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受本機 Unix socket 的固定操作，擁有獨立的執行檔、核心模組、配置和服務單元。相容升級需要驗證版本和專案簽章。一般匯出會省略私鑰與 PSK，含秘密的備份以加密方式保存在 NAS，備份與還原都要再次驗證管理員身分。[權限與網路](docs/SECURITY.md) · [升級、備份、回滾及卸載](docs/RECOVERY.md)
+## 握手逾時自動換埠
+
+在隧道總覽按「自動換埠」，選擇 3、5、10 分鐘或輸入自訂分鐘數。預設關閉。以 5 分鐘為例，任一對端距離上次握手達 5 分鐘，管理工具就執行 `wg set wg0 listen-port 0`，由核心重選本機 UDP 埠。從未握手的對端從首次檢查開始計時。每次換埠後，整個介面冷卻相同時間。
+
+```sh
+sudo synowg watchdog wg0 5
+sudo synowg watchdog wg0 0
+```
+
+第一行啟用，第二行關閉。換埠會保留隧道、對端、金鑰、路由與已儲存的 ListenPort。固定埠接收入站連線的介面可保持關閉。[設定與實際埠號](docs/INSTALL.md#握手逾時自動換埠)
+
+SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受本機 Unix socket 的固定操作，擁有獨立的執行檔、核心模組、配置和服務單元。相容升級需要驗證版本和專案簽章。一般匯出會省略私鑰與 PSK，含秘密的備份以加密方式保存在 NAS，備份與還原都要再次驗證管理員身分。[權限與網路](docs/SECURITY.md) · [升級、備份及卸載](docs/RECOVERY.md)
 
 ## 連線範例
 
@@ -64,11 +75,9 @@ SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受�
 
 ```sh
 sudo synowg preflight
-sudo synowg import wg0 /root/wg0.conf 10.77.0.1
+sudo synowg import wg0 /root/wg0.conf
 sudo synowg preview wg0
 sudo synowg up wg0
-sudo synowg test wg0
-sudo synowg confirm wg0
 sudo synowg enable wg0
 sudo synowg status
 sudo synowg doctor
@@ -77,7 +86,7 @@ sudo synowg disable wg0
 sudo synowg down wg0
 ```
 
-`synowg --json status` 可讀取每個 Peer 的握手時間及 RX、TX。服務測試可指定單一隧道 IP 或 `IP:port`。`synowg --help` 列出 Peer、Gateway、備份、復原、去密匯出、日誌與撤銷命令。另附的 `wg-quick` 可由管理員手動測試獨立的暫時隧道。[手動工具用法](docs/INSTALL.md#管理員手動使用-wg-quick)
+`synowg --json status` 可讀取每個 Peer 的握手時間及 RX、TX。按需執行 `sudo synowg test wg0 10.77.0.1` 或 `sudo synowg test wg0 10.77.0.1:443`。`synowg --help` 列出 Peer、Gateway、備份、復原、去密匯出、日誌與撤銷命令。另附的 `wg-quick` 可由管理員手動測試獨立的暫時隧道。[手動工具用法](docs/INSTALL.md#管理員手動使用-wg-quick)
 
 ## 建置與驗證
 
@@ -92,7 +101,7 @@ make package
 ```
 
 - `make test-linux` 在新的 PID、mount 及網路命名空間中測試真實的 Linux 核心 WireGuard。
-- `make test-qemu` 重建 Synology GPL 核心，以獨立客體測試發行模組、SPK 腳本、管理介面及失敗復原。
+- `make test-qemu` 重建 Synology GPL 核心，以獨立客體測試發行模組、SPK 腳本、管理介面及換埠後的雙向傳輸。
 - `make test-e2e` 以真實 systemd、SSH、sudo、HTTPS、Chromium 及獨立 Linux Peer 驗證跨核心開機生命週期。DSM 帳戶、會話與套件控制環境由測試資料提供。
 - `make clean` 移除建置輸出，保留下載與 SDK 快取。`make distclean` 另移除工具鏈、快取與實驗室磁碟。
 

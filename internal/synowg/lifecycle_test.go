@@ -9,15 +9,21 @@ import (
 )
 
 func TestTypedRequests(t *testing.T) {
+	minutes := uint16(5)
 	for _, r := range []Request{
 		{Action: "status", Config: "anything"}, {Action: "preview", Name: "../wg0"},
 		{Action: "up", Name: "wg0", Token: strings.Repeat("a", 25)}, {Action: "backup", Update: []byte{1}},
+		{Action: "watchdog", Name: "wg0"}, {Action: "watchdog", Minutes: &minutes}, {Action: "up", Name: "wg0", Minutes: &minutes},
+		{Action: "confirm"}, {Action: "cancel"}, {Action: "helper-rollback"}, {Action: "rollback", Name: "wg0"},
 		{Action: "shell"}, {Action: "package-stop", Target: "10.7.0.1"},
 		{Action: "edit", Config: strings.Repeat("x", maxConfig+1)}, {Action: "down", Peer: sampleKey()},
 	} {
 		if r.valid() {
 			t.Errorf("accepted invalid payload for %q", r.Action)
 		}
+	}
+	if !(Request{Action: "watchdog", Name: "wg0", Minutes: &minutes}).valid() {
+		t.Fatal("rejected typed watchdog request")
 	}
 	if !(Request{Action: "new", Name: "wg0", Config: "[Interface]\nAddress=10.7.0.1"}).valid() {
 		t.Fatal("rejected valid tunnel request")
@@ -40,38 +46,56 @@ func TestDSMStopWinsOverRunningUnit(t *testing.T) {
 	}
 }
 
-func TestRecoveryAfterInterruptedCommit(t *testing.T) {
+func TestAppliedLegacyEditSurvivesUpgrade(t *testing.T) {
 	c, err := Parse(sampleProfile())
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := testStore(t)
 	m := newManager(s, "", nil)
-	j := &journal{Index: 5, Alias: "synowg-" + nonce(), Complete: true, TrialUntil: time.Now().Add(-time.Second).Unix(), Draft: true, RestorePrevious: true}
-	if err = m.writeJournal("wg0", j); err != nil {
+	// This is the on-disk shape of a 0005 link waiting for confirmation.
+	data := []byte(`{"Index":5,"Alias":"synowg-123456789012345678901234","Complete":true,"Draft":true,"TrialUntil":1,"RestorePrevious":true}`)
+	if err = atomicFile(filepath.Join(s.run, "wg0.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := &profile{Verified: true, Current: settings(c), ConfirmedAlias: j.Alias}
+	p := &profile{Current: settings(c), Verified: true, Enabled: true}
+	c.MTU = 1310
+	edited := settings(c)
+	p.Draft = &edited
 	if err = s.save("wg0", p); err != nil {
 		t.Fatal(err)
 	}
-	actual, err := m.readJournal("wg0")
-	if err != nil || actual.TrialUntil != 0 || actual.RestorePrevious || actual.Draft {
-		t.Fatal("committed profile could be rolled back by a stale journal")
-	}
-	j.Alias = "synowg-" + nonce()
-	if err = m.writeJournal("wg0", j); err != nil {
-		t.Fatal(err)
-	}
-	actual, err = m.readJournal("wg0")
-	if err != nil || actual.TrialUntil == 0 || !actual.Draft {
-		t.Fatal("commit accepted for a different device")
+	for range 2 {
+		if err = m.boot(); err != nil {
+			t.Fatal(err)
+		}
+		p, err = s.load("wg0")
+		if err != nil || p.Draft != nil || !p.Enabled || p.Current.Text != edited.Text {
+			t.Fatal("upgrade discarded the active configuration")
+		}
 	}
 	if err = atomicFile(filepath.Join(s.run, "wg0.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = m.readJournal("wg0"); err == nil {
 		t.Fatal("empty ownership record accepted")
+	}
+}
+
+func TestPortWatchThreshold(t *testing.T) {
+	const start = 10_000
+	stamps := map[string]int64{"active": start + 50, "unknown": 0}
+	if portDue(nil, start, start+70, 60) || portDue(stamps, start, start+59, 60) ||
+		!portDue(stamps, start, start+60, 60) {
+		t.Fatal("incorrect first handshake grace period or empty peer list")
+	}
+	stamps["unknown"] = start - 60
+	if !portDue(stamps, start, start, 60) {
+		t.Fatal("one stale peer should trigger an interface-wide port change")
+	}
+	stamps["unknown"] = start - 59
+	if portDue(stamps, start, start, 60) {
+		t.Fatal("premature port change")
 	}
 }
 

@@ -17,6 +17,7 @@ func (m *manager) later(name string, err error) {
 
 func (m *manager) stopAll() error {
 	clear(m.wanted)
+	clear(m.watches)
 	clear(m.reach)
 	clear(m.previews)
 	list, err := names(m.store.run, ".json")
@@ -50,15 +51,30 @@ func (m *manager) boot() error {
 		if j == nil {
 			continue
 		}
-		if !j.Complete || j.TrialUntil != 0 {
+		if !j.Complete {
 			if err = m.drop(name, j); err != nil {
 				m.failures[name] = err.Error()
 				continue
 			}
-			if j.RestorePrevious && j.Recover {
-				m.wanted[name] = retry{}
+		} else if j.LegacyDraft {
+			// An in-place 0005 worker upgrade may find a running edited link.
+			// Keep the configuration which is actually on that link.
+			p, loadErr := m.store.load(name)
+			if loadErr != nil {
+				m.failures[name] = loadErr.Error()
+				continue
 			}
-		} else if j.Recover {
+			if err = m.applyDraft(name, p); err != nil {
+				m.failures[name] = err.Error()
+				continue
+			}
+			j.LegacyDraft = false
+			if err = m.writeJournal(name, j); err != nil {
+				m.failures[name] = err.Error()
+				continue
+			}
+		}
+		if j.Recover {
 			m.wanted[name] = retry{}
 		}
 	}
@@ -68,7 +84,8 @@ func (m *manager) boot() error {
 			m.failures[name] = err.Error()
 			continue
 		}
-		if p.Enabled && p.Verified {
+		m.setWatch(name, p.WatchdogMinutes)
+		if p.Enabled {
 			m.wanted[name] = retry{}
 		}
 	}
@@ -89,23 +106,19 @@ func (m *manager) recoverLink(name string, audit bool) error {
 		return err
 	}
 	running := j != nil && j.Complete && l.up
-	if running && (!audit || j.TrialUntil != 0) {
+	if running && !audit {
 		return nil
-	}
-	if j != nil && j.TrialUntil != 0 {
-		return m.cancel(name, j)
 	}
 	p, err := m.store.load(name)
 	if err != nil {
-		return errors.Join(err, m.drop(name, j))
+		return err
+	}
+	c, err := p.Current.config(name)
+	if err != nil {
+		return err
 	}
 	if running {
-		// Inactivity never triggers recovery. Only a confirmed loss of managed
-		// network state warrants interrupting an otherwise healthy interface.
-		c, err := p.Current.config(name)
-		if err != nil {
-			return err
-		}
+		// Handshake age never warrants rebuilding a link.
 		if err = m.verifyNetwork(name, j, c); !errors.Is(err, errMissingState) {
 			return err
 		}
@@ -114,39 +127,12 @@ func (m *manager) recoverLink(name string, audit bool) error {
 	if err = m.drop(name, j); err != nil {
 		return err
 	}
-	if !p.Verified {
-		delete(m.wanted, name)
-		return nil
-	}
-	if err = m.restoreLink(name, p); err != nil {
+	if err = m.startLink(name, c, p.WatchdogMinutes); err != nil {
 		return err
 	}
 	delete(m.failures, name)
 	m.store.event(name, "recover", true)
 	return nil
-}
-
-func (m *manager) expire(now time.Time) {
-	list, err := names(m.store.run, ".json")
-	if err != nil {
-		m.lastError = err.Error()
-		return
-	}
-	for _, name := range list {
-		j, err := m.readJournal(name)
-		if err != nil {
-			m.failures[name] = err.Error()
-			continue
-		}
-		if j != nil && j.TrialUntil != 0 && now.Unix() >= j.TrialUntil {
-			err = m.cancel(name, j)
-			m.store.event(name, "timeout", err == nil)
-			m.failures[name] = "confirmation timed out, changes cancelled"
-			if err != nil {
-				m.failures[name] = err.Error()
-			}
-		}
-	}
 }
 
 // The trusted DSM unit gates all automatic work.
@@ -193,10 +179,9 @@ func (m *manager) tick(active bool, now time.Time) {
 			_ = m.checked()
 		}
 	}
-	m.expire(now)
 	started := time.Now()
 	for name, r := range m.wanted {
-		// Yield to the administrator and deadline checks between slow DNS lookups.
+		// Yield to the administrator between slow DNS lookups.
 		if time.Since(started) > 2*time.Second {
 			break
 		}
@@ -222,5 +207,8 @@ func (m *manager) tick(active bool, now time.Time) {
 			}
 			m.wanted[name] = retry{audit: r.audit}
 		}
+	}
+	if m.ready {
+		m.checkWatches(now)
 	}
 }

@@ -70,7 +70,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 header { background: #fff; border-bottom: 1px solid var(--line) }
 .top, main { width: min(1200px, 92vw); margin: auto }
 .top, nav, .brand, .row, .actions, .title-line, .meta, .sidebar-title, .metric-label,
-.servicebar, .service, .service-host, .startup, .tabs, .tabbar, .traffic, .countdown,
+.servicebar, .service, .service-host, .startup, .tabs, .tabbar, .traffic,
 .status, .no-peers, .field-label, .check, summary {
   display: flex;
   align-items: center;
@@ -185,7 +185,7 @@ main > .notice { margin-bottom: 18px }
 .servicebar { padding: 20px 28px; gap: 16px }
 .service { gap: 13px }
 .service-host { font-weight: 580; overflow-wrap: anywhere }
-.service-host svg { color: var(--muted) }
+button.watching { color: var(--accent); background: var(--soft); border-color: #c9d6ff }
 .startup { color: #3b4b65; font-size: 14px; font-weight: 540; gap: 12px }
 .switch {
   width: 39px;
@@ -292,6 +292,8 @@ body:has(dialog[open]) { overflow: hidden }
 .peer-edit .danger { font-size: 13px; margin-top: 5px }
 .peer-edit + .peer-edit { border-top: 1px solid var(--line); padding-top: 14px }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 14px }
+.intervals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px }
+.intervals button { padding-inline: 2px }
 .field { display: grid; gap: 6px; min-width: 0 }
 .field-label { font-size: 13px; color: #3d4c67; font-weight: 600; flex-wrap: wrap; gap: 2px 6px }
 .field-label .muted { font-weight: 430; font-size: 12px }
@@ -386,8 +388,8 @@ details[open] > summary { margin-bottom: 16px }
   .servicebar, .service, .startup { width: 100% }
   .servicebar { grid-template-columns: minmax(0,1fr) }
   .service { gap: 7px }
-  .service .compact { padding-inline: 8px; margin-left: auto }
-  .service-host { font-size: 13px; gap: 6px }
+  .service .compact { padding-inline: 8px; flex: 1 1 auto }
+  .service-host { width: 100%; font-size: 13px; gap: 6px; justify-content: space-between; margin-top: 3px }
   .startup { padding-top: 12px; border-top: 1px solid var(--line); justify-content: space-between; font-size: 13px }
   .status { padding: 3px 8px; gap: 5px; font-size: 12px }
   .tabs { gap: 16px }

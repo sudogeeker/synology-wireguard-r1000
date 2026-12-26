@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,11 +25,13 @@ synowg peer-set NAME FILE
 synowg peer-remove|peer-clear-psk NAME PUBLIC_KEY
 synowg target NAME TUNNEL_IP[:PORT]
 synowg gateway NAME LAN SOURCE_CIDR DEST_CIDR [--forward] [--nat]
-synowg endpoint|preview|up|down|restart|test|confirm|cancel NAME
-synowg enable|disable|export|backup|rollback NAME
+synowg endpoint|preview|up|down|restart NAME
+synowg watchdog NAME MINUTES   (0 to disable)
+synowg test NAME [TUNNEL_IP[:PORT]]
+synowg enable|disable|export|backup NAME
 synowg restore NAME BACKUP_ID
 synowg remove NAME --purge
-synowg upgrade FILE.swu | helper-rollback
+synowg upgrade FILE.swu
 synowg revoke [--purge]
 synowg authorize
 synowg web-check
@@ -69,7 +72,7 @@ func request(args []string) (wg.Request, error) {
 		req.Name = args[1]
 	}
 	switch req.Action {
-	case "preflight", "doctor", "status", "logs", "helper-rollback", "package-stop", "package-start":
+	case "preflight", "doctor", "status", "logs", "package-stop", "package-start":
 		if len(args) != 1 {
 			return req, bad
 		}
@@ -89,6 +92,22 @@ func request(args []string) (wg.Request, error) {
 		req.Name = ""
 		req.Update = data
 		return req, err
+	case "watchdog":
+		if len(args) != 3 {
+			return req, bad
+		}
+		value, err := strconv.ParseUint(args[2], 10, 16)
+		if err != nil {
+			return req, errors.New("watchdog interval must be 0 to 65535 whole minutes")
+		}
+		minutes := uint16(value)
+		req.Minutes = &minutes
+	case "test":
+		if len(args) == 3 {
+			req.Target = args[2]
+		} else if len(args) != 2 {
+			return req, bad
+		}
 	case "target", "peer-remove", "peer-clear-psk", "restore", "remove":
 		if len(args) != 3 {
 			return req, bad
@@ -138,7 +157,7 @@ func request(args []string) (wg.Request, error) {
 				return req, bad
 			}
 		}
-	case "endpoint", "preview", "up", "down", "restart", "test", "confirm", "cancel", "enable", "disable", "export", "backup", "rollback":
+	case "endpoint", "preview", "up", "down", "restart", "enable", "disable", "export", "backup":
 		if len(args) != 2 {
 			return req, bad
 		}
@@ -165,7 +184,7 @@ func display(req wg.Request, r wg.Reply) {
 			fmt.Println("last error:", r.LastError)
 		}
 		if r.FailedRelease != "" {
-			fmt.Println("helper reverted after failed activation of", r.FailedRelease)
+			fmt.Println("helper activation failed for", r.FailedRelease)
 		}
 		for _, s := range r.Interfaces {
 			fmt.Printf("%s type=%s up=%t boot=%t verified=%t draft=%t test=%s\n", s.Name, s.Type, s.Up, s.Enabled, s.Verified, s.Draft, s.Service.Result)
@@ -175,8 +194,11 @@ func display(req wg.Request, r wg.Reply) {
 			if s.Error != "" {
 				fmt.Println("  error:", s.Error)
 			}
-			if s.Pending != 0 {
-				fmt.Println("  confirm before", time.Unix(s.Pending, 0).Format(time.RFC3339))
+			if s.WatchdogMinutes > 0 {
+				fmt.Printf("  watchdog %d min\n", s.WatchdogMinutes)
+			}
+			if s.PortChangedAt > 0 {
+				fmt.Println("  last-port-change", time.Unix(s.PortChangedAt, 0).Format(time.RFC3339))
 			}
 			if s.Server != "" {
 				fmt.Print(s.Server)
@@ -190,13 +212,13 @@ func display(req wg.Request, r wg.Reply) {
 		}
 	case "up", "restart":
 		if r.OK {
-			fmt.Println("Kernel link up. Check status and run test, then confirm any pending changes within 120 seconds.")
+			fmt.Println("Kernel link up.")
 		}
 	case "test":
 		if r.OK {
 			fmt.Println("Recent handshake and tunnel service verified.")
 		}
-	case "upgrade", "helper-rollback":
+	case "upgrade":
 		if r.OK {
 			fmt.Println("Helper ready:", r.ID)
 		}
@@ -225,7 +247,7 @@ func waitTransition(req wg.Request, r wg.Reply) error {
 			return nil
 		}
 		if status.FailedRelease == r.ID {
-			return errors.New("helper activation failed, previous version restored")
+			return errors.New("helper activation failed before switch")
 		}
 	}
 	return errors.New("could not confirm helper transition, check systemd and helper status")
@@ -260,7 +282,7 @@ func client(args []string) error {
 		}
 		reply.OK = true
 	}
-	if reply.OK && (req.Action == "revoke" || req.Action == "upgrade" || req.Action == "helper-rollback") {
+	if reply.OK && (req.Action == "revoke" || req.Action == "upgrade") {
 		if err = waitTransition(req, reply); err != nil {
 			reply.OK, reply.Error = false, err.Error()
 		}

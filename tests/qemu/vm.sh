@@ -8,7 +8,7 @@ rd=$vm/root
 sdk=$PWD/build/sdk
 phase=${1:-native}
 case "$phase" in
-    native|installer|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|trial|gui|gui2|guirevoke|interop) ;;
+    native|installer|install|boot1|boot2|disabled|removed|upgrade|incompatible|revoke|gateway|delay|watchdog|gui|gui2|guirevoke|interop) ;;
     *) exit 2 ;;
 esac
 exec 9>"$vm/guest.lock"
@@ -131,6 +131,7 @@ if [[ $phase != native ]]; then
         previous 0002 22318bb77cae71367dcfd5fb7652aa87c169bb01 da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48
         previous 0003 aa5ae4943b6252e8db76955920a0454131e9c02c a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1
         previous 0004 950f98863427af6d1c648a41d0423fa83575bda7 70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4
+        previous 0005 f99ee49239204e791bb37f8951f9149ae0038bd9 189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc
         # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
         sysroot=$sdk/usr/local/sysroot/usr
         cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"

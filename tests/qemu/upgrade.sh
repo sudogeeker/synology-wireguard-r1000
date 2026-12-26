@@ -60,11 +60,11 @@ echo 'SYNOWG TEST unverified and obsolete update rejected'
 cp /etc.defaults/synoinfo.conf /run/compatible
 echo 'unique="synology_r1000nk_725+"' > /etc.defaults/synoinfo.conf
 must_fail "$admin" upgrade /updates/verified.swu
-grep -q 'previous version restored' /run/error
+grep -q 'activation failed before switch' /run/error
 [[ $("$admin" --version) == 0.9.0-0000 ]]
 "$admin" --json status | grep -q '"failedRelease":"1.0.0-0001"'
 mv /run/compatible /etc.defaults/synoinfo.conf
-echo 'SYNOWG TEST failed signed activation rolled back automatically'
+echo 'SYNOWG TEST incompatible candidate rejected before activation'
 upload() {
     local file=/updates/verified.swu size
     size=$(stat -c %s "$file")
@@ -85,12 +85,14 @@ done
 [[ $("$admin" --version) == 1.0.0-0001 ]]
 echo 'SYNOWG TEST packaged CGI accepted signed update only after distinct administrator login'
 "$admin" preflight
-"$admin" helper-rollback
-[[ $("$admin" --version) == 0.9.0-0000 ]]
+must_fail "$admin" helper-rollback
+must_fail "$admin" rollback wg0
+[[ $("$admin" --version) == 1.0.0-0001 ]]
+if grep -q '"Previous"' /usr/local/libexec/synowg/versions.json;then exit 1;fi
 must_fail "$admin" upgrade /updates/verified.swu
 grep -q 'outdated' /run/error
 sha256sum -c /run/profile.sha256
-echo 'SYNOWG TEST signed compatible update, explicit rollback and replay protection'
+echo 'SYNOWG TEST signed compatible update, removed downgrade operations and replay protection'
 "$admin" preflight
 manual=/usr/local/libexec/synowg/current/wg-quick
 umask 077

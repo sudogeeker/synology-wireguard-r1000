@@ -51,18 +51,16 @@ type snapshot struct {
 	Settings Settings
 }
 
-// A single authenticated record is the atomic unit of configuration, rollback and boot policy.
+// Current is the selected configuration. Draft holds edits awaiting route preview.
 type profile struct {
-	Revision  string
-	Current   Settings
-	Draft     *Settings
-	Previous  *Settings
-	Verified  bool
-	Enabled   bool
-	BootGrant string
-	Backups   []snapshot
-	// The sealed record commits a trial even if the helper exits before journal cleanup.
-	ConfirmedAlias string
+	Revision        string
+	Current         Settings
+	Draft           *Settings
+	Verified        bool
+	Enabled         bool
+	BootGrant       string
+	Backups         []snapshot
+	WatchdogMinutes uint16
 }
 
 func (p *profile) candidate() Settings {
@@ -207,7 +205,7 @@ func (s *store) load(name string) (*profile, error) {
 		return nil, err
 	}
 	if p.Enabled && !p.Verified {
-		return nil, errors.New("unverified boot profile")
+		return nil, errors.New("invalid startup state")
 	}
 	// Revocation destroys the installation's grant, while preserving encrypted keys.
 	// A later manual authorization cannot implicitly revive an old startup decision.
@@ -225,7 +223,7 @@ func (s *store) save(name string, p *profile) error {
 		}
 	}
 	if p.Enabled && !p.Verified {
-		return errors.New("manual verification is required")
+		return errors.New("initial WireGuard handshake required")
 	}
 	if p.Enabled {
 		p.BootGrant = s.grant

@@ -233,14 +233,14 @@ admin_page() {
     if grep -Eq 'sudo /bin/sh|synthetic-token|id=test-' /run/shell;then exit 1;fi
     curl -qfsS --cookie id=test-admin-a -H 'X-SYNO-TOKEN: synthetic-token-a+/=' -H 'X-SynoWG: 1' \
         "$url/index.cgi?bootstrap=1" > /run/home
-    grep -q '"version":"1.0.0-0005"' /run/home
+    grep -q '"version":"1.0.0-0006"' /run/home
     grep -q 'sudo /bin/sh' /run/home
     curl -qfsS --cookie id=test-admin-a -H 'X-SYNO-TOKEN: synthetic-token-a+/=' \
         -H 'X-SynoWG: 1' -H 'Origin: https://installer.test' \
         -H 'Content-Type: application/json' --data '{"action":"status"}' "$url/index.cgi" > /run/status
     grep -q '"installed":true' /run/status
     grep -q '"ok":true' /run/status
-    grep -q '"version":"1.0.0-0005"' /run/status
+    grep -q '"version":"1.0.0-0006"' /run/status
     if grep -Eq 'synthetic-token|id=test-|labadmin|[Pp]rivate[Kk]ey' /run/home /run/status /run/watch.log;then exit 1;fi
 }
 # Use the exact 0003 diagnostic bundle and the 0001 supervisor from the reported installation.
@@ -266,8 +266,13 @@ grep -v 'versions.json' /run/previous.sha > /run/preserved.sha
 grep -q '^version="1.0.0-0004"$' "$pkg/INFO"
 grant | cmp - /run/old.grant
 sha256sum -c /run/preserved.sha
-online
+/bin/sh /root/0005.sh --upgrade-helper
 [[ $("$admin" --version) == 1.0.0-0005 ]]
+grep -q '^version="1.0.0-0005"$' "$pkg/INFO"
+grant | cmp - /run/old.grant
+sha256sum -c /run/preserved.sha
+online
+[[ $("$admin" --version) == 1.0.0-0006 ]]
 watch "$admin" web-check
 admin_page
 wait "$watch_pid"
@@ -276,12 +281,13 @@ grep -q 'stage=challenge result=7' /run/watch.log
 grep -q 'stage=home result=200' /run/watch.log
 grep -q 'stage=status result=200' /run/watch.log
 [[ ! -e /run/synowg-web-check.sock && -e /run/pkg.active && $(cat /run/helper.pid) == "$pid" ]]
-grep -q '^version="1.0.0-0005"$' "$pkg/INFO"
-grep -q '"Previous":"1.0.0-0004"' "$root/versions.json"
+grep -q '^version="1.0.0-0006"$' "$pkg/INFO"
+grep -q '"Active":"1.0.0-0006"' "$root/versions.json"
+if grep -Eq 'previousRelease|canRollback|"pending"' /run/status;then exit 1;fi
 grant | cmp - /run/old.grant
 sha256sum -c /run/preserved.sha
 sha256sum "$root/versions.json" >> /run/preserved.sha
-echo 'SYNOWG TEST 0004 to 0005 signed upgrade retained supervisor, grant and sealed profile, DSM token home and status passed via nginx SCGI'
+echo 'SYNOWG TEST 0004 to 0005 to 0006 signed upgrade retained supervisor, grant and sealed profile, DSM token home and status passed via nginx SCGI'
 installs=$(wc -l < /run/installs)
 watch /bin/sh /root/online-repair.sh
 admin_page
@@ -291,9 +297,9 @@ if compgen -G '/root/synowg*.*' >/dev/null;then exit 1;fi
 sha256sum -c /run/preserved.sha
 echo 'SYNOWG TEST repeat of pinned repair skipped SPK and worker installation and removed temporary files'
 online
-[[ $(cat /run/helper.pid) == "$pid" && $("$admin" --version) == 1.0.0-0005 ]]
+[[ $(cat /run/helper.pid) == "$pid" && $("$admin" --version) == 1.0.0-0006 ]]
 sha256sum -c /run/preserved.sha
-echo 'SYNOWG TEST normal reinstall retained the signed 0005 worker'
+echo 'SYNOWG TEST normal reinstall retained the signed 0006 worker'
 
 # Only the test guest copies the freshly built CLI from its root-owned fixture.
 checker=/fixture/target/bin/synowg

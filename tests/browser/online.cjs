@@ -111,14 +111,17 @@ async function exercise() {
             assert.equal(await input("endpoint").inputValue(), "");
             await input("endpoint").fill("server.test:51820");
             assert.equal(await input("keepalive").inputValue(), "25");
-            await input("target").fill("10.77.0.1");
+            assert.equal(await input("target").count(), 0);
             await button("Save profile").click();
             await button("Connect now").click();
             await button("Connect now", page.locator("dialog")).click();
-            await button("Test service").click();
-            await page.getByText("Reachable", {exact:true}).waitFor();
-            assert.ok(await boot.isDisabled());
-            await button("Confirm changes").click();
+            await page.waitForFunction(() => state.interfaces[0].peers?.[0]?.state === "recent");
+            assert.equal(await button("Confirm changes").count(), 0);
+            assert.ok(await page.evaluate(() => !state.interfaces[0].service.at && !state.interfaces[0].config.target));
+            await button("Auto port change · Off").click();
+            await input("minutes").fill("7");
+            await button("Save",page.locator("dialog")).click();
+            await page.waitForFunction(() => state.interfaces[0].watchdogMinutes === 7);
             await boot.check();
             await page.waitForFunction(() => state.interfaces[0].enabled);
             assert.ok(await page.evaluate(() => {
@@ -144,10 +147,11 @@ async function exercise() {
             console.log("SYNOWG TEST HTTPS GUI required a second login and rejected an untrusted update");
             await context.clearCookies();
             await page.getByText(/Sign in again with a DSM administrator/).waitFor();
-            console.log("SYNOWG TEST HTTPS GUI created, tested, confirmed, enabled and logged out");
+            console.log("SYNOWG TEST HTTPS GUI created, observed handshake, set watchdog, enabled boot and logged out without service test");
         } else if (stage === "enable" || stage === "disable") {
             await boot.waitFor();
             const enabled = stage === "enable";
+            assert.ok(await page.evaluate(() => state.interfaces[0].watchdogMinutes === 7));
             assert.equal(await boot.isChecked(), !enabled);
             await boot.setChecked(enabled);
             await page.waitForFunction(value => state.interfaces[0].enabled === value,enabled);

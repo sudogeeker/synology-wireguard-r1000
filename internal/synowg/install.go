@@ -65,12 +65,11 @@ type Installation struct {
 }
 
 type releases struct {
-	Active   string
-	Previous string
-	Highest  string
-	Pending  string
-	Failed   string
-	Grant    string
+	Active  string
+	Highest string
+	Pending string
+	Failed  string
+	Grant   string
 }
 
 func releaseNumber(s string) int64 {
@@ -93,7 +92,7 @@ func readReleases() (releases, error) {
 		return r, err
 	}
 	if json.Unmarshal(data, &r) != nil || releaseNumber(r.Active) < 0 || releaseNumber(r.Highest) < releaseNumber(r.Active) ||
-		r.Previous != "" && releaseNumber(r.Previous) < 0 || r.Pending != "" && releaseNumber(r.Pending) < 0 ||
+		r.Pending != "" && releaseNumber(r.Pending) <= releaseNumber(r.Highest) ||
 		r.Failed != "" && releaseNumber(r.Failed) < 0 {
 		return r, errors.New("invalid privileged release metadata")
 	}
@@ -438,13 +437,6 @@ func (i Installation) stageUpdate(req Request) error {
 	}
 	if r.Pending != "" {
 		return errors.New("an update is already pending")
-	}
-	if req.Action == "helper-rollback" {
-		if r.Previous == "" {
-			return errors.New("no verified previous helper")
-		}
-		r.Pending = r.Previous
-		return r.save()
 	}
 	version, exe, err := verifyUpdate(req.Update, releaseKey, i.ko(), r.Highest)
 	if err != nil {

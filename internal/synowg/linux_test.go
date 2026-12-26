@@ -26,7 +26,7 @@ func TestIsolatedLinux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	managerForBoot := func() *manager {
+	managerForBoot := func(at time.Time) *manager {
 		m := newManager(s, bin, nil)
 		m.platform = func() (string, error) { return "isolated-host-kernel", nil }
 		m.module = func() (bool, error) {
@@ -36,10 +36,10 @@ func TestIsolatedLinux(t *testing.T) {
 			return false, nil
 		}
 		m.firewall = func(bool, *Gateway) error { return nil }
-		m.tick(true, time.Now())
+		m.tick(true, at)
 		return m
 	}
-	m := managerForBoot()
+	m := managerForBoot(time.Now())
 	command := func(program string, args ...string) string {
 		t.Helper()
 		out, e := m.cmd(program, args...)
@@ -115,13 +115,14 @@ func TestIsolatedLinux(t *testing.T) {
 		t.Fatal(e)
 	}
 	cfg := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.77.0.2/32\nMTU = 1392\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = 10.77.0.1/32\nEndpoint = 198.18.0.2:51820\nPersistentKeepalive = 25\n", key, public, psk)
-	operation(Request{Action: "import", Name: "wg0", Config: cfg, Target: "10.77.0.1"})
+	operation(Request{Action: "import", Name: "wg0", Config: cfg})
 	before := now().Revision
 	if len(before) != 24 {
 		t.Fatal("missing profile revision")
 	}
 	failed(Request{Action: "import", Name: "wg0", Config: cfg, Revision: "absent"})
-	operation(Request{Action: "target", Name: "wg0", Target: "10.77.0.1", Revision: before})
+	minutes := uint16(1)
+	operation(Request{Action: "watchdog", Name: "wg0", Minutes: &minutes, Revision: before})
 	stale := m.handle(Request{Action: "edit", Name: "wg0", Config: cfg, Revision: before})
 	if stale.OK || stale.Code != "PROFILE_CHANGED" || now().Draft {
 		t.Fatal("stale browser edit overwrote a newer version")
@@ -142,20 +143,59 @@ func TestIsolatedLinux(t *testing.T) {
 	if s := now(); s.Type != "wireguard" || len(s.Peers) != 1 || s.Peers[0].State != "never" {
 		t.Fatal("false handshake")
 	}
-	failed(Request{Action: "test", Name: "wg0"})
+	failed(Request{Action: "test", Name: "wg0", Target: "10.77.0.1"})
 	if now().Service.Result != "never" {
 		t.Fatal("missing handshake reported as a service outage")
 	}
-	failed(Request{Action: "confirm", Name: "wg0"})
-	m.expire(time.Now().Add(3 * time.Minute))
-	up(false)
-	t.Log("foreign interface and route protected, missing handshake and unconfirmed trial rolled back")
+	failed(Request{Action: "enable", Name: "wg0"})
+	first := time.Now()
+	beforePort := now().ListenPort
+	index := readValue("/sys/class/net/wg0/ifindex")
+	m.tick(true, first)
+	// A worker restart must preserve both the first-check time and the cooldown.
+	m = managerForBoot(first.Add(59 * time.Second))
+	if now().ListenPort != beforePort || now().WatchdogMinutes != 1 {
+		t.Fatal("watchdog fired before its first full interval")
+	}
+	var changes int
+	runWG := m.run
+	countingWG := func(stdin []byte, program string, args ...string) (string, error) {
+		if program == "wg" && strings.Join(args, " ") == "set wg0 listen-port 0" {
+			changes++
+		}
+		return runWG(stdin, program, args...)
+	}
+	m.run = countingWG
+	m.tick(true, first.Add(time.Minute))
+	changed := now()
+	if changes != 1 || changed.PortChangedAt != first.Unix()+60 || changed.ListenPort == beforePort || changed.Config.Port != 0 ||
+		changed.Config.Target != "" || !changed.Up || readValue("/sys/class/net/wg0/ifindex") != index {
+		t.Fatal("expected a live, single port rotation without changing the profile")
+	}
+	m = managerForBoot(first.Add(119 * time.Second))
+	if s := now(); s.ListenPort != changed.ListenPort || s.PortChangedAt != changed.PortChangedAt {
+		t.Fatal("watchdog cooldown not enforced")
+	}
+	m.run = countingWG
+	m.tick(true, first.Add(120*time.Second))
+	if changes != 2 || !now().Up {
+		t.Fatal("stale peer should reselect once after cooldown")
+	}
+	m.run = runWG
+	off := uint16(0)
+	operation(Request{Action: "watchdog", Name: "wg0", Minutes: &off})
+	beforePort = now().ListenPort
+	m.tick(true, first.Add(10*time.Minute))
+	if !now().Up || now().ListenPort != beforePort || readValue("/sys/class/net/wg0/ifindex") != index {
+		t.Fatal("idle link changed while watchdog disabled")
+	}
+	t.Log("no test target, live rotation, first check and cooldown across worker restarts, disable and continued operation verified")
 	server(filepath.Join(bin, "wg"), "set", "wgserver", "listen-port", "51820", "private-key", path,
 		"peer", now().PublicKey, "preshared-key", pskPath, "allowed-ips", "10.77.0.2/32,192.168.54.0/24")
-	apply("up")
+	apply("restart")
 	do("up")
+	operation(Request{Action: "target", Name: "wg0", Target: "10.77.0.1"})
 	do("test")
-	do("confirm")
 	do("enable")
 	do("enable")
 	server("ping", "-c", "2", "-W", "2", "10.77.0.2")
@@ -191,7 +231,6 @@ func TestIsolatedLinux(t *testing.T) {
 	server(filepath.Join(bin, "wg"), "set", "wgserver", "peer", v6Key, "endpoint", fmt.Sprintf("198.18.0.1:%d", passive.ListenPort))
 	server("ping6", "-c", "2", "-W", "3", "fd77::2")
 	second("test")
-	second("confirm")
 	if p := do("status").Interfaces[1]; p.Peers[0].State != "recent" || p.Peers[0].RX == 0 || p.Peers[0].TX == 0 ||
 		p.Config.Port != 0 || p.Config.Peers[0].Endpoint != "" {
 		t.Fatal("passive peer handshake, counters or saved profile mismatch")
@@ -205,19 +244,16 @@ func TestIsolatedLinux(t *testing.T) {
 		t.Fatal("IPv6 firewall leak")
 	}
 	t.Log("concurrent IPv4 and IPv6 tunnels, fresh keys, peer editing and scoped cleanup verified")
-	operation(Request{Action: "target", Name: "wg0", Target: "10.77.0.1:9"})
-	if s := now(); s.Live == nil || s.Live.Target != "10.77.0.1" || s.Config.Target != "10.77.0.1:9" {
-		t.Fatal("draft presented as the live service")
-	}
 	preview = do("preview")
 	do("doctor")
 	operation(Request{Action: "up", Name: "wg0", Token: preview.Token})
-	failed(Request{Action: "test", Name: "wg0"})
+	failed(Request{Action: "test", Name: "wg0", Target: "10.77.0.1:9"})
 	if s := now(); s.Service.Result != "unreachable" || s.Peers[0].State != "recent" {
 		t.Fatal("closed service and absent handshake conflated")
 	}
-	do("cancel")
-	do("rollback")
+	if s := now(); !s.Enabled || !s.Up || s.Service.Target != "10.77.0.1:9" || s.Config.Target != "10.77.0.1" {
+		t.Fatal("on-demand probe changed the active or stored profile")
+	}
 	do("test")
 	t.Log("unreachable TCP service with a valid handshake correctly distinguished")
 	apply("restart")
@@ -225,7 +261,7 @@ func TestIsolatedLinux(t *testing.T) {
 	do("down")
 	do("down")
 	for i := 0; i < 2; i++ {
-		m = managerForBoot()
+		m = managerForBoot(time.Now())
 		up(true)
 		do("test")
 		server("ping", "-c", "1", "-W", "2", "10.77.0.2")
@@ -264,7 +300,7 @@ func TestIsolatedLinux(t *testing.T) {
 	do("disable")
 	do("disable")
 	m.tick(false, time.Now())
-	m = managerForBoot()
+	m = managerForBoot(time.Now())
 	up(false)
 	t.Log("two simulated package boots, link recovery and disable verified")
 	apply("up")
@@ -281,10 +317,13 @@ func TestIsolatedLinux(t *testing.T) {
 	ticket := do("preview")
 	failed(Request{Action: "up", Name: "wg0", Token: ticket.Token})
 	m.run = run
-	up(true)
-	do("test")
-	if !strings.Contains(command("ip", "link", "show", "wg0"), "mtu 1392") {
-		t.Fatal("did not restore old MTU")
+	up(false)
+	if s := now(); s.Config.MTU != 1380 || s.Draft || command("iptables", "-S") != initialFW {
+		t.Fatal("failed setup should clean its own link and keep the selected configuration")
+	}
+	apply("up")
+	if !strings.Contains(command("ip", "link", "show", "wg0"), "mtu 1380") {
+		t.Fatal("retry did not use the newly selected MTU")
 	}
 	operation(Request{Action: "restore", Name: "wg0", ID: backup.ID})
 	apply("restart")
@@ -335,7 +374,6 @@ func TestIsolatedLinux(t *testing.T) {
 	operation(Request{Action: "gateway", Name: "wg0", Gateway: gateway})
 	apply("up")
 	do("test")
-	do("confirm")
 	server("ping", "-c", "2", "-W", "3", "192.168.54.2")
 	server("ping", "-c", "1", "-W", "3", "-I", "10.77.0.9", "10.77.0.2")
 	command("iptables", "-P", "FORWARD", "ACCEPT")
@@ -382,7 +420,6 @@ func TestIsolatedLinux(t *testing.T) {
 	operation(Request{Action: "endpoint", Name: "wg0"})
 	apply("up")
 	do("test")
-	do("confirm")
 	if readValue(forwardPath("ipv4", "wg0")) != "0" || command("iptables", "-t", "nat", "-S") != initialNAT {
 		t.Fatal("endpoint forwarding or NAT active")
 	}
@@ -402,8 +439,16 @@ func TestIsolatedLinux(t *testing.T) {
 	if err != nil || owned == nil {
 		t.Fatal("missing replacement fixture")
 	}
+	operation(Request{Action: "watchdog", Name: "wg0", Minutes: &minutes})
 	command("ip", "link", "del", "wg0")
 	command("ip", "link", "add", "wg0", "type", "wireguard")
+	command("ip", "link", "set", "wg0", "up")
+	command("wg", "set", "wg0", "listen-port", "50123", "peer", public, "allowed-ips", "10.77.0.1/32")
+	m.checkWatches(time.Now())
+	m.checkWatches(time.Now().Add(3 * time.Minute))
+	if command("wg", "show", "wg0", "listen-port") != "50123" {
+		t.Fatal("watchdog changed a same-name replacement")
+	}
 	failed(Request{Action: "down", Name: "wg0"})
 	command("ip", "link", "show", "wg0")
 	if command("iptables", "-S") != initialFW {

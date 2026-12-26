@@ -64,7 +64,6 @@ const symbols = {
   shield:"M12 2 3.8 5.3v5.2Q4 18 12 22q8-4 8.2-11.5V5.3zM8.7 12l2.4 2.4 4.7-5",
   chevron:"M9 6l6 6-6 6",
   trash:"M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
-  server:"M3 4h18v6H3zM3 14h18v6H3zM7 7h.3M7 17h.3",
   link:"M9 15l6-6M7 11l-2 2a4.24 4.24 0 0 0 6 6l2-2M11 7l2-2a4.24 4.24 0 0 1 6 6l-2 2"
 };
 function icon(name) {
@@ -143,7 +142,7 @@ function expire(message) {
 // endpoints participate. A failed operation is never replayed.
 const dsm = (() => {
   const options = {mode:"same-origin", credentials:"same-origin", cache:"no-store", redirect:"error"};
-  const secondLogin = new Set(["backup", "restore", "upgrade", "helper-rollback", "revoke", "remove"]);
+  const secondLogin = new Set(["backup", "restore", "upgrade", "revoke", "remove"]);
   let token = "";
 
   async function getToken() {
@@ -286,7 +285,7 @@ async function run(action, values = {}, success) {
     if (success) success(result);
     else {
       dialog.close();
-      if (["upgrade", "helper-rollback", "revoke"].includes(action)) {
+      if (["upgrade", "revoke"].includes(action)) {
         transition = action === "revoke" ? action : result.id;
         transitionUntil = performance.now()+60000;
         show(t("accepted"));
@@ -297,7 +296,7 @@ async function run(action, values = {}, success) {
     if (!expired) show(err.message);
   } finally {
     // Drain a poll issued before the action, then render the committed revision
-    // before allowing another edit or a rollback.
+    // before allowing another edit.
     if (backgroundRead) await backgroundRead;
     if (!expired) await loadState(true);
     setBusy(false);
@@ -341,10 +340,6 @@ function form(submit, handler, ...content) {
     try { await handler(f); } catch (err) { show(err.message); }
   };
   return f;
-}
-
-function targetField(value = "", required = false) {
-  return field(t("target"), {name:"target", value, required, maxLength:64, placeholder:t("targetHint")}, true);
 }
 
 function peerFields(p, remove) {
@@ -402,7 +397,6 @@ function selectProfile(name, tab = "peers") {
 function editProfile(item, addPeer = false) {
   const c = item?.config || {};
   const peers = box("peer-list");
-  const target = targetField(c.target);
   const add = button(t("addPeer"), () => appendPeer({}, true), "plain", false, "add");
   const editor = box("editor",
     box("stack config",
@@ -410,15 +404,13 @@ function editProfile(item, addPeer = false) {
         field(t("name"), {name:"name", value:item?.name || "", placeholder:"wg0", readOnly:!!item, required:true, maxLength:15}),
         field(t("address"), {name:"addresses", value:(c.addresses || []).join(", "), placeholder:"10.77.0.2/32", required:true}),
         field(t("port"), {name:"port", value:c.listenPort || "", type:"number", min:0, max:65535, placeholder:t("automatic")}, false, t("optional")),
-        field("MTU", {name:"mtu", value:c.mtu || 1420, type:"number", min:576, max:9000, required:true}), target),
+        field("MTU", {name:"mtu", value:c.mtu || 1420, type:"number", min:576, max:9000, required:true})),
       routeFields(c)),
     box("stack peer-fields", peers, actions(add))
   );
   function updateLayout() {
     const hasPeers = !!peers.childElementCount;
     editor.classList.toggle("with-peers", hasPeers);
-    target.hidden = !hasPeers;
-    target.querySelector("input").disabled = !hasPeers;
   }
   function appendPeer(peer, focus) {
     const group = peerFields(peer, entry => {
@@ -451,7 +443,7 @@ function editProfile(item, addPeer = false) {
       if (value("keepalive")) lines.push("PersistentKeepalive = " + value("keepalive"));
       if (value("psk")) lines.push("PresharedKey = " + value("psk"));
     }
-    const dataToSave = {name, revision:item?.revision, config:lines.join("\n"), target:data.get("target")?.trim() || ""};
+    const dataToSave = {name, revision:item?.revision, config:lines.join("\n")};
     if (data.has("gateway")) dataToSave.gateway = {
       lan:data.get("lan"), source:data.get("source"), network:data.get("network"),
       forward:data.has("forward"), nat:data.has("nat")
@@ -482,12 +474,11 @@ function importProfile() {
     const file = data.get("file");
     if (file.size > 65536) throw new Error(t("size"));
     const name = data.get("name").trim();
-    const target = data.get("target").trim();
     const config = await file.text();
     const revision = revisions.has(name) ? revisions.get(name) : "absent";
-    await run("import", {name, config, target, revision}, () => selectProfile(name));
+    await run("import", {name, config, revision}, () => selectProfile(name));
   };
-  modal(t("import"), form(t("save"), submit, fileField, nameField, targetField()));
+  modal(t("import"), form(t("save"), submit, fileField, nameField));
 }
 
 function confirmOperation(label, help, word, action, data = {}) {
@@ -506,8 +497,6 @@ function settings() {
   };
   modal(t("manage") + " · " + state.version,
     form(t("upgrade"), upload, field(t("updateFile"), {type:"file", name:"update", accept:".swu", required:true})),
-    state.previousRelease ? actions(button(t("previous") + " · " + state.previousRelease,
-      () => run("helper-rollback"), "", false, "reload")) : null,
     box("actions separated",
       button(t("revoke"), () => confirmOperation(t("revoke"), t("revokeHelp"), "REVOKE", "revoke")),
       button(t("purge"), () => confirmOperation(t("purge"), t("purgeHelp"), "PURGE", "revoke"), "danger"))
@@ -536,20 +525,6 @@ function diagnostics(reply) {
 
 function routes(s, action) {
   const {name, revision} = s;
-  if (!s.config.target) {
-    const target = targetField("", true);
-    const input = target.querySelector("input");
-    const hosts = s.config.peers.flatMap(p => p.allowedIPs)
-      .filter(ip => ip.endsWith("/32") || ip.endsWith("/128")).map(ip => ip.split("/")[0]);
-    const choose = host => button(host, () => { input.value = host; input.focus(); }, "compact");
-    const save = async () => {
-      if (!await run("target", {name, revision, target:input.value.trim()})) return;
-      const saved = state?.interfaces?.find(item => item.name === name);
-      if (saved?.config?.target) routes(saved, action);
-    };
-    modal(t("target") + " · " + name, form(t("preview"), save, target, muted(t("targetHelp")), actions(...hosts.map(choose))));
-    return;
-  }
   run("preview", {name, revision}, reply => {
     modal(t("preview") + " · " + name, el("pre", {}, reply.routes.join("\n")),
       actions(button(t("cancel"), () => dialog.close()),
@@ -609,8 +584,6 @@ function updateCounters() {
   };
   display("#received", "rx");
   display("#sent", "tx");
-  const left = main.querySelector("#remaining");
-  if (left) left.textContent = Math.max(0, s.pending - nasTime()) + " s";
   for (const entry of main.querySelectorAll(".peer-row")) {
     const peer = peers.find(p => p.publicKey === entry.dataset.key);
     const age = entry.querySelector(".peer-age");
@@ -641,8 +614,8 @@ function peerDetails(s, peer) {
     row(muted("Endpoint"), peer.endpoint || t("dynamic")),
     row(muted("PersistentKeepalive"), peer.keepalive + " s"),
     s.up ? row(muted(t("handshake")), sample?.handshake ? stamp(sample.handshake) : t("never")) : null,
-    actions(button(t("edit"), edit, "primary", !!s.pending || !!s.live, "edit"),
-      button(t("clearPSK"), clear, "plain danger", !!s.pending || !!s.live))
+    actions(button(t("edit"), edit, "primary", !!s.live, "edit"),
+      button(t("clearPSK"), clear, "plain danger", !!s.live))
   );
 }
 
@@ -685,11 +658,10 @@ function backups(s) {
   const remove = () => confirmOperation(t("remove") + " · " + name, t("removeHelp"), "PURGE", "remove", {name, revision});
   return box("pane stack",
     actions(button(t("backup"), () => run("backup", {name, revision}), "", false, "archive"),
-      button(t("export"), () => download(name), "", false, "download"),
-      button(t("rollback"), () => run("rollback", {name, revision}), "", !s.canRollback || !!s.pending, "reload")),
+      button(t("export"), () => download(name), "", false, "download")),
     ...(s.backups || []).slice().reverse().map(id => box("row backup",
-      el("time", {title:id}, backupTime(id)), button(t("restore"), () => run("restore", {name, revision, id}), "plain", !!s.pending))),
-    box("actions separated", button(t("remove"), remove, "plain danger", s.enabled || !!s.pending, "trash"),
+      el("time", {title:id}, backupTime(id)), button(t("restore"), () => run("restore", {name, revision, id}), "plain"))),
+    box("actions separated", button(t("remove"), remove, "plain danger", s.enabled, "trash"),
       s.enabled ? muted(t("disableFirst")) : null)
   );
 }
@@ -701,7 +673,7 @@ function detailPanel(s) {
     return control;
   };
   const contents = {peers:peerPanel, key:keyPanel, backups};
-  const add = button(t("addPeer"), () => editProfile(s, true), "plain compact", !!s.pending, "add");
+  const add = button(t("addPeer"), () => editProfile(s, true), "plain compact", false, "add");
   return box("panel details",
     box("tabbar",
       box("tabs", tab(t("peers"), "peers", "peers"), tab(t("keys"), "key", "key"), tab(t("backups"), "backups", "archive")),
@@ -712,39 +684,71 @@ function detailPanel(s) {
 
 function controls(s) {
   const {name, revision} = s;
-  const pending = !!s.pending;
-  const commands = actions(button(t("edit"), () => editProfile(s), "", pending, "edit"));
-  if (!s.up || (s.draft && !pending)) {
+  const commands = actions(button(t("edit"), () => editProfile(s), "", false, "edit"));
+  if (!s.up || s.draft) {
     commands.append(button(s.up ? t("apply") : t("connect"), () => routes(s, "up"),
       "primary", !state.active || !s.config.peers?.length, "power"));
   }
   if (s.up) {
-    if (!pending && !s.draft) commands.append(button(t("restart"), () => routes(s, "restart"), "", false, "reload"));
+    if (!s.draft) commands.append(button(t("restart"), () => routes(s, "restart"), "", false, "reload"));
     commands.append(button(t("disconnect"), () => run("down", {name, revision}), "disconnect", false, "power"));
   } else if (s.retry) commands.append(button(t("cancel"), () => run("down", {name, revision})));
   return commands;
 }
 
+function testService(s) {
+  const live = s.live || s.config;
+  const hosts = (live.peers || []).flatMap(p => p.allowedIPs)
+    .filter(ip => ip.endsWith("/32") || ip.endsWith("/128")).map(ip => ip.split("/")[0]);
+  const value = s.service.target || live.target || hosts[0] || "";
+  const target = field(t("target"), {name:"target", value, required:true, maxLength:64, placeholder:t("targetHint")}, true);
+  const input = target.querySelector("input");
+  const choose = host => button(host, () => { input.value = host; input.focus(); }, "compact");
+  const submit = () => run("test", {name:s.name, revision:s.revision, target:input.value.trim()});
+  modal(t("test") + " · " + s.name,
+    form(t("test"), submit, target, hosts.length > 1 ? actions(...hosts.map(choose)) : null));
+  input.select();
+}
+
+function watchSettings(s) {
+  const interval = field(t("timeoutMinutes"), {
+    name:"minutes", type:"number", min:0, max:65535, step:1, required:true, value:s.watchdogMinutes || 0
+  });
+  const input = interval.querySelector("input");
+  const preset = minutes => button(minutes ? minutes + " " + t("minutes") : t("off"), () => {
+    input.value = minutes;
+    input.focus();
+  }, "compact");
+  const presets = box("intervals", ...[0, 3, 5, 10].map(preset));
+  const save = () => run("watchdog", {name:s.name, revision:s.revision, minutes:input.valueAsNumber});
+  const last = s.portChangedAt ? row(muted(t("lastRotation")), stamp(s.portChangedAt)) : null;
+  modal(t("watchdog") + " · " + s.name,
+    form(t("saveWatch"), save, interval, presets, last));
+  input.select();
+}
+
 function servicePanel(s) {
   const {name, revision} = s;
-  const live = s.live || s.config;
-  const result = s.service.result || "unknown";
   const boot = el("input", {type:"checkbox", className:"switch", checked:s.enabled,
-    disabled:!s.enabled && (!s.verified || s.draft || !!s.pending)});
+    disabled:!s.enabled && (!s.verified || s.draft)});
   boot.onchange = () => run(boot.checked ? "enable" : "disable", {name, revision});
-  const startup = el("label", {className:"startup", title:boot.disabled ? t("bootHelp") : ""}, t("boot"), boot);
-  const tone = result === "reachable" ? "ok" : ["unreachable", "stale", "never"].includes(result) ? "warn" : "";
-  const resultTag = tag(t(result), tone);
-  if (s.service.at) resultTag.title = stamp(s.service.at);
-  const service = box("service",
-    box("service-host", icon("server"), live.target || t("target")), resultTag,
-    button(t("test"), () => run("test", {name, revision}), s.pending && result !== "reachable" ? "primary compact" : "compact",
-      !s.up, "activity"));
+  const startup = el("label", {className:"startup", title:boot.disabled ? t(s.draft ? "draft" : "bootHelp") : ""}, t("boot"), boot);
+  const interval = s.watchdogMinutes ? s.watchdogMinutes + " " + t("minutes") : t("off");
+  const watch = button(t("watchdog") + " · " + interval, () => watchSettings(s),
+    s.watchdogMinutes ? "compact watching" : "compact", !state.active, "clock");
+  const service = box("service", watch, button(t("test"), () => testService(s), "compact", !s.up, "activity"));
+  if (s.service.at) {
+    const result = s.service.result;
+    const tone = result === "reachable" ? "ok" : result === "expired" ? "" : "warn";
+    const resultTag = tag(t(result), tone);
+    resultTag.title = stamp(s.service.at);
+    service.append(box("service-host", s.service.target, resultTag));
+  }
   return box("servicebar", service, startup);
 }
 
 function profilePanel(s) {
-  const {name, revision} = s;
+  const {name} = s;
   if (!s.config) return box("panel pane stack", title(name), issue(s.error || t("error")), text(t("repair")));
   const live = s.live || s.config;
   const activePort = s.up ? s.listenPort : live.listenPort;
@@ -762,13 +766,7 @@ function profilePanel(s) {
     if (s.retry) alert.append(text(t("retry") + " " + stamp(s.retry)));
     panel.append(alert);
   }
-  if (s.pending) {
-    panel.append(box("notice row",
-      box("countdown", icon("clock"), t("pending"), el("b", {id:"remaining"})),
-      actions(button(t("cancel"), () => run("cancel", {name, revision}), "compact"),
-        button(t("confirm"), () => run("confirm", {name, revision}), "primary compact", s.service.result !== "reachable"))));
-  } else if (s.draft) panel.append(box("notice row", t("draft"),
-    section === "backups" ? null : button(t("rollback"), () => run("rollback", {name, revision}), "compact")));
+  if (s.draft && !s.up) panel.append(box("notice", t("draft")));
   panel.append(box("panel summary", metrics(), servicePanel(s)), detailPanel(s));
   return panel;
 }

@@ -242,7 +242,7 @@ if [[ $phase == install ]];then
     umask 022
 fi
 if [[ $phase == install ]] && ! $browser;then
-    call "{\"action\":\"edit\",\"name\":\"wg0\",\"target\":\"10.77.0.1\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32, 10.77.0.3/32\\nPersistentKeepalive = 25\\nEndpoint = server.test:51820\\n\"}"
+    call "{\"action\":\"edit\",\"name\":\"wg0\",\"config\":\"[Interface]\\nAddress = 10.77.0.2/32\\nMTU = 1392\\n[Peer]\\nPublicKey = $(cat /volume/server.pub)\\nAllowedIPs = 10.77.0.1/32, 10.77.0.3/32\\nPersistentKeepalive = 25\\nEndpoint = server.test:51820\\n\"}"
     rpc '{"action":"enable","name":"wg0"}'
     expect '"ok":false'
 elif [[ $phase != install ]];then
@@ -258,14 +258,13 @@ peer ip link set wgserver up
 peer ip route add 10.77.0.2/32 dev wgserver
 if [[ $phase == install ]] && $browser;then
     browser_page configure "$(cat /volume/server.pub)"
-    echo 'SYNOWG TEST Chromium used packaged CGI for configuration, handshake, confirmation, startup and backup'
+    echo 'SYNOWG TEST Chromium used packaged CGI for configuration, handshake, live watchdog settings, startup and backup'
     echo 'SYNOWG TEST GUI encrypted restore, hook rejection, .conf import, PSK redaction, multiple tunnels and peer changes'
 elif [[ $phase == install ]];then
     action preview
     ticket=$(extract token)
     call "{\"action\":\"up\",\"name\":\"wg0\",\"token\":\"$ticket\"}"
-    action test
-    action confirm
+    call '{"action":"test","name":"wg0","target":"10.77.0.1"}'
     action enable
     action status
     expect '"enabled":true'
@@ -275,15 +274,14 @@ elif [[ $phase == install ]];then
     rpc '{"action":"backup","name":"wg0"}'
     expect '"code":"LOGIN_AGAIN"'
     HTTP_COOKIE=id=test-admin-b action backup
-    echo 'SYNOWG TEST admin CGI create -> edit -> preview -> up -> test -> confirm -> enable -> encrypted backup'
+    echo 'SYNOWG TEST admin CGI create -> edit -> preview -> up -> test -> enable -> encrypted backup'
     peer httpd -u http:http -p 10.77.0.1:8180 -h /srv
-    "$admin" target wg0 10.77.0.1:8180
-    "$admin" up wg0
+    index=$(cat /sys/class/net/wg0/ifindex)
+    "$admin" test wg0 10.77.0.1:8180
+    "$admin" target wg0 10.77.0.1
     "$admin" test wg0
-    "$admin" cancel wg0
-    "$admin" rollback wg0
-    "$admin" test wg0
-    echo 'SYNOWG TEST TCP service bound to tunnel, cancellation and ICMP retest'
+    [[ $index == "$(cat /sys/class/net/wg0/ifindex)" ]]
+    echo 'SYNOWG TEST optional TCP and ICMP probes left the running tunnel intact'
 fi
 httpd -u http:http -p 8181 -h /srv
 wait_for peer ping -c 1 -W 2 10.77.0.2
@@ -357,7 +355,7 @@ if [[ $phase == delay ]];then
     test "$index" != "$(cat /sys/class/net/wg0/ifindex)"
     echo 'SYNOWG TEST simulated DSM revision change repeated compatibility checks and restored verified tunnel'
 fi
-if [[ $phase == gateway || $phase == trial ]];then
+if [[ $phase == gateway ]];then
     ip netns add home
     ip link add lan0 type veth peer name pc
     ip link set pc netns home
@@ -376,26 +374,79 @@ if [[ $phase == gateway || $phase == trial ]];then
     test "$forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
     iptables -t nat -S | grep -q MASQUERADE
     if [[ $lan_forward == 0 ]];then iptables -S | grep -q '^-N SWL';fi
-    if [[ $phase == trial ]];then
-        for _ in $(seq 1 135); do
-            if grep -q "wg0 timeout ok" /usr/local/etc/synowg/events.log;then break;fi
-            sleep 1
-        done
-        grep -q "wg0 timeout ok" /usr/local/etc/synowg/events.log
-        echo 'SYNOWG TEST actual 120 s confirmation deadline restored previous endpoint'
-    else
-        "$admin" cancel wg0
-    fi
-    "$admin" rollback wg0
+    "$admin" endpoint wg0
+    "$admin" up wg0
     "$admin" test wg0
     test "$forward" = "$(cat /proc/sys/net/ipv4/ip_forward)"
     test "$lan_forward" = "$(cat /proc/sys/net/ipv4/conf/lan0/forwarding)"
-    # The recovered endpoint should have only its current transit guard.
+    # The selected endpoint should have only its current transit guard.
     test "$(iptables -S | grep -c '^-N SWF')" = 1
     iptables -S | grep -q '^-A SWF.*-j DROP'
     if iptables -t nat -S | grep -q SWN;then exit 1;fi
     if iptables -S | grep -q SWL;then exit 1;fi
-    echo 'SYNOWG TEST scoped NAT, LAN access, per-link forwarding and gateway rollback'
+    echo 'SYNOWG TEST scoped NAT, LAN access, per-link forwarding and explicit endpoint selection'
+fi
+if [[ $phase == watchdog ]];then
+    # One peer with a real handshake, one interface with no endpoint or handshake.
+    "$admin" new wg2 - <<EOF
+[Interface]
+Address = 10.78.0.2/32
+ListenPort = 51828
+Table = off
+[Peer]
+PublicKey = $(cat /volume/server.pub)
+AllowedIPs = 10.78.0.1/32
+EOF
+    "$admin" up wg2
+    index=$(cat /sys/class/net/wg0/ifindex)
+    passive_index=$(cat /sys/class/net/wg2/ifindex)
+    first=$(wg show wg0 listen-port)
+    [[ $(wg show wg2 listen-port) == 51828 ]]
+    ip route show table main > /run/routes
+    peer ip link set wan down
+    "$admin" watchdog wg0 1
+    "$admin" watchdog wg2 1
+    "$admin" watchdog wg2 1
+    if "$admin" watchdog wg2 -1 >/dev/null 2>&1;then exit 1;fi
+    if "$admin" watchdog wg2 65536 >/dev/null 2>&1;then exit 1;fi
+    started=$(date +%s)
+    sha256sum /usr/local/etc/synowg/wg{0,2}.sealed > /run/config.sha
+    ip route show table main > /run/offline.routes
+    iptables -S > /run/forward
+    while [[ $(date +%s) -lt $((started + 95)) ]];do
+        if [[ $(wg show wg2 listen-port) != 51828 && $(wg show wg0 listen-port) != "$first" ]];then break;fi
+        sleep 1
+    done
+    elapsed=$(( $(date +%s) - started ))
+    [[ $elapsed -ge 59 && $elapsed -lt 95 ]]
+    active=$(wg show wg0 listen-port)
+    passive=$(wg show wg2 listen-port)
+    [[ $first != "$active" && $passive != 51828 ]]
+    echo "SYNOWG TEST stale and never handshaken peers reselected ports in ${elapsed}s on both interfaces"
+    ip route show table main | cmp - /run/offline.routes
+    peer ip link set wan up
+    wait_for ping -c 1 -W 3 10.77.0.1
+    wait_for peer ping -c 1 -W 3 10.77.0.2
+    peer wg show wgserver endpoints | grep -q "198[.]18[.]0[.]1:$active$"
+    sleep 12
+    [[ $active == "$(wg show wg0 listen-port)" && $passive == "$(wg show wg2 listen-port)" ]]
+    [[ $(grep -c 'watchdog-port ok' /usr/local/etc/synowg/events.log) == 2 ]]
+    sha256sum -c /run/config.sha
+    ip route show table main | cmp - /run/routes
+    iptables -S | cmp - /run/forward
+    "$admin" watchdog wg0 0
+    "$admin" watchdog wg2 0
+    while [[ $(date +%s) -lt $((started + 132)) ]];do sleep 2;done
+    [[ $index == "$(cat /sys/class/net/wg0/ifindex)" && $passive_index == "$(cat /sys/class/net/wg2/ifindex)" ]]
+    [[ $active == "$(wg show wg0 listen-port)" && $passive == "$(wg show wg2 listen-port)" ]]
+    [[ $(grep -c 'watchdog-port ok' /usr/local/etc/synowg/events.log) == 2 ]]
+    "$admin" --json status | grep -q '"portChangedAt":'
+    "$admin" export wg2 | grep -q 'ListenPort = 51828'
+    "$admin" down wg2
+    "$admin" remove wg2 --purge
+    wait_for peer ping -c 1 -W 3 10.77.0.2
+    echo 'SYNOWG TEST same devices, routes, rules, sealed profiles, bidirectional traffic and cooldown passed'
+    echo 'SYNOWG TEST disabled port rotation and untested passive interface stayed up beyond 120 seconds'
 fi
 if [[ $phase == boot2 ]];then
     if $browser;then browser_page disable;else action disable;fi
