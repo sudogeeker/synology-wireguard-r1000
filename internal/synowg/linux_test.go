@@ -175,17 +175,28 @@ func TestIsolatedLinux(t *testing.T) {
 		t.Helper()
 		return operation(Request{Action: action, Name: "wg1"})
 	}
-	operation(Request{Action: "new", Name: "wg1", Config: "[Interface]\nAddress = fd77::2/128\n"})
+	operation(Request{Action: "new", Name: "wg1", Config: "[Interface]\nAddress = fd77::2/128\nListenPort =\n"})
 	v6Key := do("status").Interfaces[1].PublicKey
 	server(filepath.Join(bin, "wg"), "set", "wgserver", "peer", v6Key, "allowed-ips", "fd77::2/128")
-	peer := fmt.Sprintf("[Peer]\nPublicKey = %s\nAllowedIPs = fd77::1/128\nEndpoint = 198.18.0.2:51820\n", public)
+	peer := fmt.Sprintf("[Peer]\nPublicKey = %s\nAllowedIPs = fd77::1/128\nEndpoint =\n", public)
 	operation(Request{Action: "peer-set", Name: "wg1", Config: peer})
 	operation(Request{Action: "target", Name: "wg1", Target: "fd77::1"})
 	preview := second("preview")
 	operation(Request{Action: "up", Name: "wg1", Token: preview.Token})
+	passive := do("status").Interfaces[1]
+	if !passive.Up || passive.ListenPort == 0 || passive.Config.Port != 0 || passive.Config.Peers[0].Endpoint != "" ||
+		passive.Peers[0].State != "never" || !strings.HasSuffix(command("wg", "show", "wg1", "endpoints"), "(none)") {
+		t.Fatal("passive peer acquired a fixed endpoint, port or handshake")
+	}
+	server(filepath.Join(bin, "wg"), "set", "wgserver", "peer", v6Key, "endpoint", fmt.Sprintf("198.18.0.1:%d", passive.ListenPort))
+	server("ping6", "-c", "2", "-W", "3", "fd77::2")
 	second("test")
 	second("confirm")
-	server("ping6", "-c", "1", "-W", "3", "fd77::2")
+	if p := do("status").Interfaces[1]; p.Peers[0].State != "recent" || p.Peers[0].RX == 0 || p.Peers[0].TX == 0 ||
+		p.Config.Port != 0 || p.Config.Peers[0].Endpoint != "" {
+		t.Fatal("passive peer handshake, counters or saved profile mismatch")
+	}
+	t.Log("blank Endpoint and ListenPort, kernel UDP port, inbound handshake and bidirectional transfer verified")
 	do("test")
 	second("down")
 	operation(Request{Action: "peer-remove", Name: "wg1", Peer: public})

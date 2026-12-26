@@ -39,6 +39,7 @@ type Status struct {
 	Revision    string       `json:"revision,omitempty"`
 	Type        string       `json:"type"`
 	Up          bool         `json:"up"`
+	ListenPort  int          `json:"listenPort,omitempty"`
 	Enabled     bool         `json:"enabled"`
 	Verified    bool         `json:"verified"`
 	Draft       bool         `json:"draft"`
@@ -152,6 +153,17 @@ func (m *manager) inspect(name string, s *Status) error {
 		return nil
 	}
 	s.Up = l.up && j.Complete
+	if s.Up {
+		// Read the actual kernel port, including the one chosen when ListenPort
+		// is omitted. Never copy a transient port into the stored profile.
+		port, err := m.cmd("wg", "show", name, "listen-port")
+		if err != nil {
+			return err
+		}
+		if s.ListenPort, err = number(port, 1, 65535); err != nil {
+			return errors.New("invalid kernel listen port")
+		}
+	}
 	if s.Up && p.Draft != nil && !j.Draft {
 		s.Live, err = p.Current.config(name)
 		if err != nil {

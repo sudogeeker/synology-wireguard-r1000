@@ -1,6 +1,50 @@
-# SynoWG 1.0.0-0004 管理頁修復測試報告
+# SynoWG 1.0.0-0005 測試報告
 
-2026-12-26，臺北時間。目標為 Synology DS723+、r1000、DSM 7.4.1-90080 Update 2。**0004 的驗證範圍為隔離測試，DS723+ 實機仍待驗收。** 發行附件 `COMMIT` 提供來源提交，`SHA256SUMS.sig` 可驗證發行清單。
+2026-12-26，臺北時間。目標為 DS723+、r1000、DSM 7.4.1-90080 Update 2。**0005 通過以下隔離測試，DS723+ 實機待驗。** 發行檔 `COMMIT` 記錄原始碼提交，`SHA256SUMS.sig` 可用專案發行公鑰核對。
+
+## 使用者提供的 0004 實機結果
+
+使用者回報原授權服務已驗簽並更新至 0004，`preflight=ok`，登入 DSM 後能開啟管理頁。回報範圍為核心預檢與畫面開啟。隧道、獨立用戶端、實機重啟及 0005 更新列入[實機驗收清單](ACCEPTANCE.md)。
+
+## 0005 建置、命名空間與模擬測試
+
+| 環境 | 驗證結果 |
+| --- | --- |
+| 官方 r1000 Toolkit 90074 | 從固定來源重建 `wireguard.ko`、`wg` 和 `wg-quick`。三項 SHA-256 與 0004 相同。`make verify-source` 核對上游簽署標籤，`make test package` 的原生符號、重複封裝、管理工具更新簽章、權限及套件腳本檢查通過。 |
+| DSM SDK 與測試檔案系統 | 用低權限 UID 呼叫 `JSConfigParser`，管理員選單、CGI 及八種尺寸的官方圖示均可讀。 |
+| Go、Shell 與 JavaScript | Go 單元測試、race、vet、ShellCheck 及語法檢查通過。設定測試涵蓋省略、明寫空值、註解、埠 0、非空錯誤值、重複欄位、錯置欄位與未知命令。 |
+| Chromium 模擬資料 | 三種語言各檢查 17 種視窗寬度，從 320 至 1440 像素。輔助檢查包含編輯中輪詢保留輸入、Keepalive、測試目標、檔名帶入及 Gateway 表單。 |
+| Linux 6.12.121 ARM64 獨立 netns | 原生 IPv4 雙向流量 RX 476 B、TX 564 B。第二條 IPv6 隧道同時留空 Endpoint 與 ListenPort，另一端主動發起，驗證近期握手及雙向計數。驗證無握手與 TCP 服務不可達的區別、路由復原、同名資源保護、重複啟停、金鑰權限、Gateway/NAT、轉送初值 0 和 1。 |
+
+[設定測試](../internal/synowg/config_test.go) · [隔離 Linux 測試](../internal/synowg/linux_test.go) · [重建方式](BUILD.md)
+
+## 0005 隔離客體與瀏覽器
+
+QEMU 執行從 Synology GPL 90080 原始碼重建的 x86_64 `4.4.302+` 核心，載入本版 SPK 的原生模組。Chromium 156 透過測試橋接呼叫套件 CGI。DSM 登入、套件中心與應用程式規則由實驗室模擬，ACL 查詢使用官方 SDK。核心握手與網路傳輸使用實際 WireGuard。
+
+- 由 GUI 建立 `wg0`、複製公鑰片段、加入對端，同時留空 Endpoint 和監聽埠。連線時從 AllowedIPs 選擇測試目標並預覽路由。頁面顯示「尚未握手」，確認按鈕停用。客體核對 UDP 埠與 `wg show wg0 listen-port` 一致，起初遠端位址為 `(none)`。獨立命名空間的 Peer 主動送出兩次 ping，兩次均收到回應。測試服務及確認成功後重新編輯，兩個設定欄仍空白。
+- 切回指定 Endpoint 後完成重連、握手、服務測試、確認與啟用自啟。實測中繼後的獨立 Peer 可達客體 HTTP 服務。匯入帶空欄及 PSK 的第二條隧道，測試新增、清空、刪除對端與清除 PSK。去密匯出略過空欄、私鑰及 PSK。帶命令的匯入遭拒。另驗證草稿、二次登入、加密備份與還原、回滾、刪除、診斷、事件及會話過期。
+- 核心拒絕版本不符模組，缺依賴與授權啟動失敗均回滾。驗證延遲 DNS、網路重連、介面消失復原、停止重試、模擬 DSM 版本異動、Gateway 指定範圍及 NAT，並等候實際 120 秒驗證未確認變更自動回復。
+
+[桌面實測畫面](images/connected.png) · [手機尺寸](images/mobile.png) · [GUI 測試](../tests/browser/guest.cjs) · [隔離客體](../tests/qemu/lifecycle.sh)
+
+## 0005 一行安裝與升級
+
+無網卡的獨立客體以 HTTPS loopback 供應本次單檔安裝器。使用 README 原指令，僅以實驗室來源和對應摘要替換下載參數，客體本身已是 root。nginx 透過 SCGI 執行實際 CGI。
+
+- 完成全新安裝及重複執行。HTTP 404、下載內容遭改、SPK 損壞、模組依賴缺失與套件程式變動的拒絕或清理均通過。
+- 從固定的 0001 安裝器依序升級至 0002、0003、0004，再以 `--upgrade-helper` 更新至 0005。SPK 與管理工具皆為 0005，核心預檢成功，上一版為 0004。原監督程序 PID、啟動程式摘要、授權識別與加密設定摘要一致。重跑會保留現有版本並清除暫存檔。
+- 已登入測試管理員可讀取首頁與狀態。匿名、一般帳戶、會話過期、應用程式權限拒絕、錯誤驗證碼、跨站與 root CGI 均遭拒絕。測試記錄未含測試帳戶、Cookie、驗證碼及金鑰。[安裝器驗收](../tests/qemu/installer.sh)
+- 另在拋棄式信任根上測試相容更新。驗證二次登入、未驗證與過舊版本拒絕、啟動失敗自動回復、手動回復、重播拒絕、權限邊界及保留加密設定的撤銷流程。[更新與撤銷](../tests/qemu/upgrade.sh)
+
+| 0005 發行檔與 SPK 內容 | SHA-256 |
+| --- | --- |
+| `SynoWG-install.sh` | `189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc` |
+| `SynoWG-r1000-DSM7.4-1.0.0-0005.spk` | `44c030f322cd6abace47975c37162ba5f4924a6112416f45cc8578dc626381c1` |
+| `ui/index.cgi` | `28dd66468fbe83a31d63d47acff66802852b8b569f3a1e74a558b9f5e5cced44` |
+| `bin/synowg-app-priv` | `75d4fb8031a00275cd0591c187a2a45d5a957e8993d4fa96b4857e0086e2a8f1` |
+| `bin/synowg` | `8e5838513ef418d9be5601edf3dd7c1215aeef22bd5f5c4d4533b3732bc723f5` |
+| `wireguard.ko` | `c6e40e63a39b5c948620e21a93853158d2c0fe8071e8aa2ac6a4138e0d615b34` |
 
 ## 使用者提供的 0003 實機結果
 
@@ -136,4 +180,4 @@ Gateway 驗證授權來源能經 NAT 存取 LAN、第二來源只到 NAS、共�
 
 ## 待實機驗收
 
-Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。0004 的正式 DSM 升級與安裝、synoscgi 身分、匿名與非管理員拒絕、管理員首頁與狀態、實際握手及傳輸、重開機、官方手機用戶端、QuickConnect 和其他套件連線仍待實測。開發測試僅使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)
+Synology 版 systemd 219 已核對命令介面及分開 enable、start 的失敗回滾。該版本作為 PID 1 的完整開機流程尚待驗證。0005 的正式 DSM 升級與安裝、synoscgi 身分、匿名與非管理員拒絕、管理員首頁與狀態、實際握手及傳輸、重開機、官方手機用戶端、QuickConnect 和其他套件連線仍待實測。開發測試僅使用開發機與隔離測試環境。[實機操作與紀錄表](ACCEPTANCE.md)

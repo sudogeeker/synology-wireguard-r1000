@@ -254,13 +254,21 @@ func Parse(text string) (*Config, error) {
 		key, value, ok := strings.Cut(line, "=")
 		key = strings.ToLower(strings.TrimSpace(key))
 		value = strings.TrimSpace(value)
-		if !ok || section == "" || value == "" || strings.ContainsAny(value, "\r\n") {
+		if !ok || section == "" || strings.ContainsAny(value, "\r\n") {
 			return nil, fmt.Errorf("invalid setting on line %d", i+1)
 		}
 		if seen[key] && key != "address" && key != "allowedips" && key != "dns" {
 			return nil, fmt.Errorf("duplicate setting on line %d", i+1)
 		}
 		seen[key] = true
+		if value == "" {
+			// A blank optional endpoint or listen port is identical to an
+			// omitted setting. Never pass empty directives to wg setconf.
+			if section == "interface" && key == "listenport" || section == "peer" && key == "endpoint" {
+				continue
+			}
+			return nil, fmt.Errorf("invalid setting on line %d", i+1)
+		}
 		var err error
 		if section == "interface" {
 			err = setInterface(c, key, value)
@@ -331,6 +339,9 @@ func (c *Config) Validate(name string) error {
 		}
 	}
 	for _, p := range c.Peers {
+		if p.Endpoint == "" {
+			continue
+		}
 		host, _, _ := net.SplitHostPort(p.Endpoint)
 		ip, err := netip.ParseAddr(host)
 		if err == nil {

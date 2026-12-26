@@ -2,13 +2,31 @@
 
 本版適用於 DS723+、AMD Ryzen R1600、`r1000`、x86_64。目標韌體是 DSM 7.4.1-90080 Update 2。安裝與管理員授權可以一次完成。DS723+ 實機待驗項目列於[測試報告](TEST-REPORT.md)。
 
-## 0004 管理頁修復
+## 一鍵安裝
 
-適用於已啟動並授權的 0001 至 0004。從 LAN 登入隔離測試 NAS，在 DSM 管理員桌面先關閉舊的 SynoWG 分頁。這一行 `--repair` 會升級 SPK 和已簽章的本機管理工具，隨後開始 90 秒的本機觀察。套件更新期間，受管隧道可能中斷。[發行檔、簽章與原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/950f98863427af6d1c648a41d0423fa83575bda7)
+適用於全新安裝或更新已啟動的 0001 至 0004。透過 LAN 以 DSM 管理員登入測試 NAS 的 SSH 終端機，複製整行執行。更新期間受管隧道會短暫中斷。[發行檔、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer)
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/950f98863427af6d1c648a41d0423fa83575bda7/SynoWG-install.sh; echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  $f" | sha256sum -c -; /bin/sh "$f" --repair'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
+
+1. 指令使用 `curl` 經 HTTPS 從固定提交下載 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
+2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝或原地更新 0001 至 0004。它會在 root 私有目錄驗證 helper 副本，檢查桌面和 Web 入口，再依安裝狀態進行首次授權或已簽章的升級，最後執行 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
+3. 看到「安裝及核心檢查完成」即可關閉 SSH，重新整理已登入管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
+
+原地升級會先比對既有版本的三支程式摘要。`--upgrade-helper` 由管理員授權，原服務驗證更新簽章、版號、平台及核心模組後切換版本。保留既有授權、監督程式與加密設定。單獨安裝 SPK 僅更新套件部分。[升級與回復](RECOVERY.md)
+
+## 桌面入口檢查
+
+在已登入的 DSM 分頁保留協定、主機與連接埠，將路徑換成 `/webman/3rdparty/SynoWG/index.cgi`。使用主選單時搜尋 `SynoWG`，圖示為 WireGuard 官方紅龍。
+
+- `SPK=1.0.0-0005 desktop=linked http_access=ok` 表示 DSM 的連結正確，低權限 `http` 帳戶能夠讀取選單和圖示並執行 CGI。`menu_cache=registered` 表示已在快取讀到這個應用程式，`pending` 表示還沒讀到，`unknown` 表示未取得快取。
+- `loopback icon=200 cgi=403` 表示本機圖示請求成功、匿名管理頁請求遭拒。DSM 可以使用同一份 HTML 呈現多個錯誤碼。只有在 403 內容完整符合 CGI 固定拒絕文字時才顯示 `cgi_execution=confirmed`，通用頁面顯示 `anonymous=denied cgi_execution=unverified`。匿名探測的 `admin_home` 和 `admin_status` 一律為 `unverified`。
+- `desktop=404`、`desktop=server-error` 或 `desktop=icon-error` 會讓一般安裝回傳失敗。診斷模式遇到 HTTP 404 或 5xx 仍會啟動本機觀察器，方便判斷 CGI 是否收到請求。
+
+## 管理頁診斷
+
+一般安裝完成即可開啟管理頁。需要檢查入口時，由管理員執行 `sudo /usr/local/bin/synowg web-check`。`--diagnose` 用於同版檢查，`--repair` 會在更新後追加一次診斷。
 
 看到 `web-check ready` 後，**90 秒內從已登入的 DSM 主選單開啟 SynoWG 一次**。需要追加 DSM 驗證時，預期依序看到下列結果。
 
@@ -20,10 +38,6 @@ SynoWG stage=status result=200
 ```
 
 若 DSM 首次驗證即成功，會省略 `challenge`。核對管理畫面能讀取狀態後即可關閉 SSH。若失敗，只需回報 `SynoWG stage=` 開頭的行。頁面提示重新登入時，在同一個 DSM 網址以有權限的管理員登入並重新開啟。瀏覽器會自行完成驗證。
-
-安裝器核對原版三支程式的 SHA-256，透過 DSM 升級後，在 root 私有目錄內再次驗證新版。管理員執行 `--repair` 或 `--upgrade-helper` 才會請原授權服務驗證並升級既有 worker。監督程式、授權與加密設定沿用原件。單獨安裝 SPK 會沿用舊版管理工具，舊版無法處理需要 `SynoToken` 的管理頁請求。[更新失敗與回復](RECOVERY.md)
-
-重跑 `--repair` 會跳過已完成的更新。兩個元件皆為 0004 時，也可直接執行 `sudo /usr/local/bin/synowg web-check`。`--diagnose` 限同版檢查。觀察器收到拒絕、首頁及狀態成功事件、逾時或中斷即結束。觀察失敗回傳非零，已完成的版本切換會保留。每輪只測一個帳戶，以免其他分頁的狀態查詢干擾判讀。
 
 | 階段 | 數字與判讀 |
 | --- | --- |
@@ -44,25 +58,9 @@ SynoWG stage=status result=200
 
 觀察器限定本機、短時、單向。各請求獨立驗證，事件只包含階段編號和數值，不含工作階段識別資料。管理頁的驗收條件是管理員取得首頁並能讀取狀態，未登入及非管理員均遭拒絕。[逐身分驗收](ACCEPTANCE.md#管理頁診斷驗收) · [權限邊界](SECURITY.md#管理頁本機診斷)
 
-## 一鍵安裝
-
-使用 DSM 管理員帳號 SSH 登入後，複製 README 頂端的一行指令執行。可從任何目錄啟動。首次安裝只需一次 `sudo` 授權，NAS 可匿名存取 GitHub 公開倉庫。Release 草稿的存取權限與這條指令分開。[複製一鍵安裝指令](../README.md#一鍵安裝)
-
-1. 指令使用 `curl` 經 HTTPS 從固定提交下載 `SynoWG-install.sh` 至 `/root` 下的私有暫存檔。SHA-256 固定在指令內。傳輸失敗或摘要不符時，指令回傳非零，移除暫存檔並在安裝前停止。
-2. 安裝器核對機型、DSM 和核心版本，驗證內含 SPK，透過 DSM 的 `synopkg` 安裝或原地更新 0001 至 0003。它會在 root 私有目錄驗證 helper 副本，檢查桌面和 Web 入口，再依安裝狀態進行首次授權或已簽章的升級，最後執行 `preflight`。同一版本可重跑。套件目錄的副本變動時，摘要核對會拒絕啟用該副本。
-3. 看到「安裝及核心檢查完成」即可關閉 SSH，重新整理已登入管理員的 DSM 桌面，從左上角 **主選單 → SynoWG** 接續設定公網伺服器。首次握手、服務測試及自啟選擇由管理員在 GUI 完成。[使用既有公網伺服器](#使用既有公網伺服器)
-
-## 桌面入口檢查
-
-在已登入的 DSM 分頁保留協定、主機與連接埠，將路徑換成 `/webman/3rdparty/SynoWG/index.cgi`。使用主選單時搜尋 `SynoWG`，圖示為 WireGuard 官方紅龍。
-
-- `SPK=1.0.0-0004 desktop=linked http_access=ok` 表示 DSM 的連結正確，低權限 `http` 帳戶能夠讀取選單和圖示並執行 CGI。`menu_cache=registered` 表示已在快取讀到這個應用程式，`pending` 表示還沒讀到，`unknown` 表示未取得快取。
-- `loopback icon=200 cgi=403` 表示本機圖示請求成功、匿名管理頁請求遭拒。DSM 可以使用同一份 HTML 呈現多個錯誤碼。只有在 403 內容完整符合 CGI 固定拒絕文字時才顯示 `cgi_execution=confirmed`，通用頁面顯示 `anonymous=denied cgi_execution=unverified`。匿名探測的 `admin_home` 和 `admin_status` 一律為 `unverified`。
-- `desktop=404`、`desktop=server-error` 或 `desktop=icon-error` 會讓一般安裝回傳失敗。診斷模式遇到 HTTP 404 或 5xx 仍會啟動本機觀察器，方便判斷 CGI 是否收到請求。
-
 ## 離線安裝與獨立驗證
 
-若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/950f98863427af6d1c648a41d0423fa83575bda7) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/950f98863427af6d1c648a41d0423fa83575bda7/SynoWG-install.sh)
+若 NAS 無法存取 GitHub，可在電腦下載同一份 `SynoWG-install.sh`。公開安裝分支另有簽章、公鑰、摘要清單與對應原始碼。指令固定的 SHA-256 為 `189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc`。[固定版本](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [下載安裝器](https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh)
 
 若要獨立驗證安裝器，先從可信管道比對下節列出的公鑰指紋，在電腦以 OpenSSL 3 核對同一版本的 `SynoWG-install.sh.sig`。
 
@@ -80,7 +78,7 @@ sudo /bin/sh -eu -c '
   trap "rm -rf $d" EXIT
   cp ./SynoWG-install.sh "$d/setup.sh"
   cd "$d"
-  echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  setup.sh" | sha256sum -c -
+  echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  setup.sh" | sha256sum -c -
   /bin/sh ./setup.sh --upgrade-helper
 '
 ```
@@ -97,7 +95,7 @@ sudo /bin/sh -eu -c '
 set -eu
 echo 'd49833bc08f95b00cfd9d5e22890d03b993e8c26be5ce9aa43ce4c5be23f6eb0  release.pub' | sha256sum -c -
 openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0004[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
+grep -E '  (SynoWG-r1000-DSM7[.]4-1[.]0[.]0-0005[.]spk|authorize[.]sh|synowg|release[.]pub)$' SHA256SUMS > selected.sha256
 test "$(wc -l < selected.sha256)" -eq 4
 sha256sum -c selected.sha256
 cat authorize.sh
@@ -108,11 +106,11 @@ cat authorize.sh
 ## 手動安裝的一次性授權
 
 1. 先在測試 NAS 檢查「控制台 → 資訊中心」的機型與 DSM 完整版本。DS725+ 使用的 `r1000nk` 不相容。檢查 LAN 1 位址、預設閘道、DNS、QuickConnect 和其他套件連線，記錄基準。
-2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0004.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
+2. 使用 DSM 管理員登入，開啟「套件中心 → 手動安裝」，選取已核對的 `SynoWG-r1000-DSM7.4-1.0.0-0005.spk`。依 DSM 畫面確認第三方來源，安裝並啟動。
 3. 從主選單開啟 **SynoWG**。首次畫面會顯示管理工具版本、來源、摘要、指令、寫入位置及撤銷方式。比對畫面上的 `synowg` 摘要與已驗證的 `SHA256SUMS`，並逐行比對 `authorize.sh`。
 4. 若從關閉 SSH 開始，由管理員在「控制台 → 終端機和 SNMP」暫時啟用 SSH。只在受信任的本地網路連線。用管理員帳戶進入 NAS 終端機，貼上**可信任電腦已驗證的 `authorize.sh` 全文**。`sudo` 直接在 NAS 終端機驗證。套件、瀏覽器與管理工具均不保存密碼。
 5. 指令會在 `/root` 建立私有暫存目錄，複製後重新驗證 helper，通過才執行 `authorize`。helper 從自身內嵌資產安裝 `wg`、`wg-quick` 和 `wireguard.ko`，檢查平台、核心、依賴及臨時原生介面，建立受 root 控制的服務與管理命令。同一版本可重跑。若出現摘要錯誤，停止並從獨立來源重新取得發行檔。
-6. 終端機回報授權成功後，回到 DSM。網頁每五秒更新，偵測到服務即進入管理畫面。按「檢查核心」查看結果。登出終端機，回到 DSM 關閉 SSH。後續建立隧道、驗證、自啟、一般升級與撤銷均可在 GUI 完成。
+6. 終端機回報授權成功後，回到 DSM。網頁每五秒更新，偵測到服務即進入管理畫面。按頂端的「模組就緒」或「檢查模組」重新執行核心檢查。登出終端機，回到 DSM 關閉 SSH。後續建立隧道、驗證、自啟、一般升級與撤銷均可在 GUI 完成。
 
 套件中心的 Running 表示套件已啟動。請另行確認管理員能讀取首頁與狀態，再依序核對核心、介面、握手與服務。[初始化與撤銷的系統路徑及權限](SECURITY.md)
 
@@ -133,16 +131,27 @@ cat authorize.sh
 ## 從 GUI 建立與驗證
 
 1. 按「建立隧道」，輸入 `wg0`、`10.77.0.2/32` 和 MTU `1420`。第一次可留空 Peer 與測試目標並儲存，NAS 會本機產生金鑰。
-2. 複製「NAS 公鑰」或「伺服器 Peer 片段」，交給伺服器管理員註冊。
-3. 按「編輯 → 新增 Peer」，填入伺服器公鑰、Endpoint、上述兩個 AllowedIPs、Keepalive `25`。如有 PSK，可寫入密碼欄位。編輯時留空沿用相同公鑰的 PSK，移除時使用「清除 PSK」。
-4. 「服務測試目標」填 `10.77.0.1` 執行 ICMP 測試。若遠端封鎖 ICMP，填確實開放且允許從隧道存取的 TCP 服務，例如 `10.77.0.1:443`。只能指定 AllowedIPs 中單一主機的 `/32` 或 `/128`。
+2. 在「公鑰」分頁複製「NAS 公鑰」或「伺服器 Peer 片段」，交給伺服器管理員註冊。
+3. 按「新增對端」，填入伺服器公鑰、Endpoint、上述兩個 AllowedIPs、Keepalive `25`。如有 PSK，可寫入密碼欄位。編輯時留空沿用相同公鑰的 PSK，要移除 PSK 時，點選「對端」中的該列，再按「清除 PSK」。
+4. 「測試目標」填 `10.77.0.1` 執行 ICMP 測試。若遠端封鎖 ICMP，填確實開放且允許從隧道存取的 TCP 服務，例如 `10.77.0.1:443`。此欄可在按「立即連線」時再填。請從 AllowedIPs 選一個 `/32` 或 `/128` 主機。
 5. 儲存後按「立即連線」，核對位址、路由與轉送範圍。套用後在 **120 秒內**按「測試服務」。成功需同時具備目標 Peer 的近期握手與可達的服務，再按「確認變更」。取消、套用失敗或等待逾時會中止試用，原有可用連線會依試用前狀態恢復。
 6. 從獨立的授權用戶端，以隧道 IP 驗證 NAS 上已允許的服務，例如用瀏覽器開啟 `https://10.77.0.2:5001/`，採用該 NAS 的實際服務埠與憑證設定。NAS 端的對端測試與用戶端連入 NAS 是兩個方向。
-7. 要在開機自動恢復時，手動勾選「開機自動啟動」。套用並確認新設定後須再次選擇。關閉此項會停止自動重試，「斷線」則立即移除目前隧道。每個介面各自管理。
+7. 要在開機自動恢復時，開啟「開機自啟」。套用並確認新設定後須再次選擇。關閉此項會停止自動重試，「斷線」則立即移除目前隧道。每個介面各自管理。
+
+## Endpoint 與 ListenPort 選填
+
+| 欄位 | 留空時的行為 |
+| --- | --- |
+| `[Peer] Endpoint` | 等對端主動發來有效的 WireGuard 封包，核心再學習遠端位址及埠。對端必須能經現有網路到達 NAS 的 UDP 埠。 |
+| `[Interface] ListenPort` | 核心於介面啟動時選擇 UDP 埠。查看介面名稱下方的 `UDP` 或 `synowg status`。重建介面後埠號可能改變。 |
+
+兩欄可同時留空。匯入時可以省略整行，或寫成 `Endpoint =`、`ListenPort =`。編輯時清空已填值即可改回動態模式。儲存及匯出會略過這些空欄，核心選用的埠只供查看。
+
+如需固定接收入站流量，填入對端已能到達的監聽埠。使用既有公網伺服器且 NAS 位於家庭 NAT 後方時，填公網 Endpoint 讓 NAS 主動連出，監聽埠可以留空。「測試目標」使用隧道內的 IP，於首次連線時驗證握手與實際服務。
 
 ## 匯入及編輯
 
-「匯入 .conf」接受單一 UTF-8 設定，上限 64 KiB。匯入要含 PrivateKey，使用既有名稱會先建立候選設定。編輯、還原與回滾也要經過路由預覽和限時確認。伺服器公鑰與伺服器片段可複製，私鑰與 PSK 為只寫欄位。
+「匯入 .conf」接受單一 UTF-8 設定，上限 64 KiB。預設從檔名取得介面名稱。匯入要含 PrivateKey，使用既有名稱會先建立候選設定。編輯、還原與回滾也要經過路由預覽和限時確認。伺服器公鑰與伺服器片段可複製，私鑰與 PSK 為只寫欄位。
 
 | 區段 | 支援的資料 |
 | --- | --- |
@@ -157,7 +166,7 @@ cat authorize.sh
 
 只有明確需要外部用戶端訪問家中 LAN 時才開啟。例子假設 NAS 的直連介面為 `eth0`，家中網段是 `192.168.50.0/24`，允許用戶端 `10.77.0.3/32`，其餘流量維持 Endpoint 範圍。
 
-1. 在 NAS 隧道的編輯畫面開啟 IPv4 Gateway，填入實際 LAN 介面、指定來源與目的網段。來源必須落在某一個 Peer 的 AllowedIPs 內，目的必須是所選介面的直連私有網段或其子網。
+1. 在隧道的「編輯 → 路由與 Gateway」開啟 IPv4 Gateway，填入實際 LAN 介面、指定來源與目的網段。來源必須落在某一個 Peer 的 AllowedIPs 內，目的必須是所選介面的直連私有網段或其子網。
 2. 如需轉送，明確勾選按介面啟用。若 LAN 沒有返回隧道的路由，勾選 NAT。MASQUERADE 僅比對指定 LAN 出口、來源與目的。NAS 仍不寫入全機 `net.ipv4.ip_forward`。
 3. 伺服器管理員在 NAS Peer 的 AllowedIPs 額外加入 `192.168.50.0/24`，並限制授權來源。遠端用戶端在伺服器 Peer 的 AllowedIPs 加入同一目的網段。NAS 自身的 AllowedIPs 繼續指向遠端。
 4. 先預覽，再測試授權主機、拒絕範圍與回程。確認後才啟用自啟。回復 Endpoint 時取消 Gateway 並重做測試。

@@ -4,21 +4,21 @@
 
 在 **Synology DS723+** 上用 Linux 核心執行 WireGuard，從 DSM 主選單或 `synowg` 管理多條隧道。預設由 NAS 主動連到既有公網 WireGuard 伺服器。NAS 沿用 DSM 的預設閘道及 DNS，只加入經核對的分流路由。選用的 IPv4 Gateway 可將指定來源轉送至直連 LAN，並選擇是否做 NAT。
 
-**1.0.0-0004 管理頁修正**　DS723+ 使用者回報 0003 的 CGI 已執行，DSM 驗證程式回傳 `7`。0004 支援由瀏覽器同源取得 `SynoToken`，管理頁與本機管理服務各自驗證 DSM 會話、管理員及應用程式權限。DSM 7.4.1-90080 Update 2 的實機結果仍待確認。[實機回報與隔離測試](docs/TEST-REPORT.md) · [驗收清單](docs/ACCEPTANCE.md)
+**1.0.0-0005** 將各隧道的握手、收發量、實際 UDP 埠、服務測試與開機自啟放在同一頁。Endpoint 和 ListenPort 均可留空。使用者已在 DS723+ 上開啟 0004 的管理頁，0005 的實機驗收仍待完成。[測試報告](docs/TEST-REPORT.md) · [實機清單](docs/ACCEPTANCE.md)
 
 ## 一鍵安裝
 
-已有 0001、0002 或 0003 且想在升級後立即確認管理頁時，使用[一行修復與驗證](docs/INSTALL.md#0004-管理頁修復)。以下指令用於新安裝或直接升級。兩種指令都包含明確的本機管理工具授權。套件更新期間受管隧道可能短暫中斷。
+同一行可全新安裝或從 0001 至 0004 升級，含本機管理工具授權。更新會短暫停用受管隧道。
 
 從 LAN 以 DSM 管理員登入測試 NAS，複製整行執行。若 `sudo` 提示密碼，在 NAS 終端機輸入。
 
 ```sh
-sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/950f98863427af6d1c648a41d0423fa83575bda7/SynoWG-install.sh; echo "70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
+sudo /bin/sh -ec 'PATH=/usr/syno/bin:/usr/sbin:/usr/bin:/sbin:/bin; f=$(mktemp /root/synowg.XXXXXXXX); trap "rm -f $f" EXIT; curl -q -f --retry 2 --max-time 180 -o "$f" https://raw.githubusercontent.com/sudogeeker/synology-wireguard-r1000/installer/SynoWG-install.sh; echo "189b2f05d68d05c27fa4666f16e6d47eeaeab8116cba85246702556addb8f5cc  $f" | sha256sum -c -; /bin/sh "$f" --upgrade-helper'
 ```
 
-NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0004 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
+NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安裝會初始化管理服務。既有管理服務會自行驗證 Ed25519 簽章、平台、版號、核心模組與程式摘要後切換版本，沿用原授權與加密設定。看到 `helper=1.0.0-0005 active=true module_ready=true` 後，從 DSM **主選單 → SynoWG** 開啟。也可在相同的 DSM 網址和連接埠開啟 `/webman/3rdparty/SynoWG/index.cgi`。[入口檢查](docs/INSTALL.md#桌面入口檢查)
 
-[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/950f98863427af6d1c648a41d0423fa83575bda7) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
+[安裝器、簽章與對應原始碼](https://github.com/sudogeeker/synology-wireguard-r1000/tree/installer) · [驗證與離線安裝](docs/INSTALL.md) · [權限](docs/SECURITY.md) · [撤銷與卸載](docs/RECOVERY.md)
 
 ## 平台與版本
 
@@ -35,13 +35,14 @@ NAS 會匿名下載、核對 SHA-256、安裝 SPK 並檢查桌面入口。新安
 
 ![繁中管理頁顯示實驗室的核心介面、Peer 握手、RX、TX、服務測試和自啟狀態](docs/images/connected.png)
 
-上圖來自 Chromium 連到隔離客體中 SPK 的 CGI。畫面上的位址與公鑰均屬於一次性測試環境。
+畫面取自 Chromium 連到隔離客體內的 SPK。位址、握手與流量均來自測試隧道。[手機版畫面](docs/images/mobile.png)
 
 ## 隧道設定
 
-1. 建立 `wg0`，讓 NAS 本機產生金鑰。複製公鑰或伺服器 Peer 片段交給伺服器管理員。編輯 Peer，填入伺服器公鑰、Endpoint、AllowedIPs、Keepalive、MTU 與服務目標。也可以匯入標準 `.conf` 的資料欄位。
-2. 按「立即連線」核對路由。新設定須在 **120 秒內**完成指定服務測試並確認近期握手。確認後再依需要勾選「開機自動啟動」。用獨立的授權用戶端驗證經隧道存取 NAS。
-3. 停用自啟會取消重試。「斷線」立即移除該條受管隧道。完整移除時先從「管理工具」撤銷授權，再由套件中心解除安裝。預設保留加密資料，永久清除須另行確認。
+1. 建立 `wg0` 並儲存隧道位址。NAS 本機產生金鑰後，從「公鑰」複製公鑰或伺服器 Peer 片段。也能直接匯入標準 `.conf`。
+2. 按「新增對端」，填入公鑰與 AllowedIPs。NAS 主動連出時填 Endpoint，新對端預設 Keepalive 25 秒。留空 Endpoint 時，由對端先連入。監聽埠留空時由核心自動選擇，啟動後在介面名稱下方查看 UDP 埠號。
+3. 按「立即連線」，選擇隧道內測試目標並預覽路由。第一次連線及變更設定後，在 **120 秒內**按「測試服務」與「確認變更」。驗證後可開啟「開機自啟」。
+4. 在「對端」點選一列查看公鑰與握手時間。「備份與復原」提供加密備份、還原、去密匯出與刪除。關閉自啟會停止重試，「斷線」立即移除受管介面。[操作步驟](docs/INSTALL.md#從-gui-建立與驗證)
 
 SPK 與 CGI 以低權限執行。管理員另行授權的 root 元件只接受本機 Unix socket 的固定操作，擁有獨立的執行檔、核心模組、配置和服務單元。相容升級需要驗證版本和專案簽章。一般匯出會省略私鑰與 PSK，含秘密的備份以加密方式保存在 NAS，備份與還原都要再次驗證管理員身分。[權限與網路](docs/SECURITY.md) · [升級、備份、回滾及卸載](docs/RECOVERY.md)
 

@@ -169,6 +169,9 @@ func display(req wg.Request, r wg.Reply) {
 		}
 		for _, s := range r.Interfaces {
 			fmt.Printf("%s type=%s up=%t boot=%t verified=%t draft=%t test=%s\n", s.Name, s.Type, s.Up, s.Enabled, s.Verified, s.Draft, s.Service.Result)
+			if s.ListenPort != 0 {
+				fmt.Println("  listen-port", s.ListenPort)
+			}
 			if s.Error != "" {
 				fmt.Println("  error:", s.Error)
 			}

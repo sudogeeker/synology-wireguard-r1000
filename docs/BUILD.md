@@ -51,9 +51,9 @@ make package
 
 ## 隔離測試
 
-打包後執行 `sudo bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0004.spk`，使用官方 7.4 SDK 建置測試程式。測試在獨立的 chroot 內以 UID 102 呼叫 `JSConfigParser`，套件檔案由 UID 103 持有。先驗證嚴格 umask 下的封裝，再限制測試副本的 `ui` 目錄，確認解析器確實能重現入口消失。測試程式和 SDK 函式庫只供建置機使用。
+打包後執行 `sudo bash tests/desktop.sh artifacts/SynoWG-r1000-DSM7.4-1.0.0-0005.spk`，使用官方 7.4 SDK 建置測試程式。測試在獨立的 chroot 內以 UID 102 呼叫 `JSConfigParser`，套件檔案由 UID 103 持有。先驗證嚴格 umask 下的封裝，再限制測試副本的 `ui` 目錄，確認解析器確實能重現入口消失。測試程式和 SDK 函式庫只供建置機使用。
 
-單獨重現 DSM 通用錯誤頁時，先執行 `make lab-kernel`，再執行 `bash tests/qemu/suite.sh installer`。測試使用固定摘要的 0001、0002、0003 單檔安裝器及本次打包結果。無網卡客體內的 nginx 只監聽 loopback，透過低權限 SCGI 測試程式執行 SPK 的 CGI。測試用 nginx 的版本和摘要見 [nginx.lock](../tests/qemu/nginx.lock)。DSM 的 synoscgi、登入會話和套件管理由測試環境模擬。
+單獨重現 DSM 通用錯誤頁時，先執行 `make lab-kernel`，再執行 `bash tests/qemu/suite.sh installer`。測試使用固定摘要的 0001、0002、0003、0004 單檔安裝器及本次打包結果。無網卡客體內的 nginx 只監聽 loopback，透過低權限 SCGI 測試程式執行 SPK 的 CGI。測試用 nginx 的版本和摘要見 [nginx.lock](../tests/qemu/nginx.lock)。DSM 的 synoscgi、登入會話和套件管理由測試環境模擬。
 
 一般 Linux 測試需主機核心已有 WireGuard 與 Netfilter 支援，可使用 mount、PID 及 network namespace。完整實驗室另需 QEMU system x86、處理 cpio 與 ext4 的工具、GCC 12、Node.js、npm 及 Chromium 相容瀏覽器。以下示範 x86_64 的套件名稱。ARM64 請另外安裝 `gcc-12-x86-64-linux-gnu`、`binutils-x86-64-linux-gnu` 和 `qemu-user`。
 

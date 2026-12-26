@@ -104,11 +104,13 @@ async function exercise() {
             assert.ok(publicKey && snippet.includes("10.77.0.2/32"));
             fs.writeFileSync(file("nas.pub"), publicKey);
             await waitFile("paired");
-            await button("Edit").click();
             await button("Add peer").click();
             await input("public").fill(fs.readFileSync(file("server.pub"), "utf8").trim());
             await input("allowed").fill("10.77.0.1/32, 10.77.0.3/32");
+            assert.equal(await input("port").inputValue(), "");
+            assert.equal(await input("endpoint").inputValue(), "");
             await input("endpoint").fill("server.test:51820");
+            assert.equal(await input("keepalive").inputValue(), "25");
             await input("target").fill("10.77.0.1");
             await button("Save profile").click();
             await button("Connect now").click();
@@ -119,6 +121,11 @@ async function exercise() {
             await button("Confirm changes").click();
             await boot.check();
             await page.waitForFunction(() => state.interfaces[0].enabled);
+            assert.ok(await page.evaluate(() => {
+                const s = state.interfaces[0];
+                return s.config.listenPort === 0 && s.listenPort > 0 &&
+                    document.querySelector("#udp-port").textContent === "UDP " + s.listenPort;
+            }));
             // Send a full-sized but untrusted upload. It must traverse the same
             // HTTPS CGI path as a real update without disturbing the live tunnel.
             const version = await page.evaluate(() => state.version);

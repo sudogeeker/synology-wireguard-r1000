@@ -98,6 +98,31 @@ func TestRejectUntrustedProfiles(t *testing.T) {
 	}
 }
 
+func TestOptionalEndpointAndListenPort(t *testing.T) {
+	base := strings.Replace(sampleProfile(), "Endpoint = vpn.example.com:51820\n", "", 1)
+	addPort := func(port string) string {
+		return strings.Replace(base, "[Interface]", "[Interface]\nListenPort = "+port, 1)
+	}
+	for _, profile := range []string{base, addPort(""), base + "Endpoint=\n", addPort("  ") + "Endpoint = # dynamic\n", addPort("0")} {
+		c, err := Parse(profile)
+		if err != nil || c.Validate("wg0") != nil || c.Port != 0 || c.Peers[0].Endpoint != "" {
+			t.Fatal("optional port or endpoint required")
+		}
+		for _, text := range []string{c.Text(true, true), c.Text(false, false)} {
+			if strings.Contains(text, "ListenPort") || strings.Contains(text, "Endpoint") {
+				t.Fatal("unset field serialized")
+			}
+		}
+	}
+	for _, bad := range []string{addPort("65536"), addPort("-1"), base + "Endpoint = host\n", base + "Endpoint = host:0\n",
+		base + "ListenPort =\n", base + "PostUp=\n", base + "Endpoint=\nEndpoint=other.test:9999\n",
+		strings.Replace(base, "Address =", "Endpoint =\nAddress =", 1)} {
+		if _, err := Parse(bad); err == nil {
+			t.Fatal("invalid nonempty, misplaced or duplicate field accepted")
+		}
+	}
+}
+
 func TestEndpointAndDNSRouting(t *testing.T) {
 	c, err := Parse(sampleProfile())
 	if err != nil {

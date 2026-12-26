@@ -21,6 +21,16 @@ browser_page() {
                 echo OK >&3
                 continue
                 ;;
+            inbound)
+                [[ $stage == configure && $who =~ ^[0-9]{1,5}$ ]] || exit 1
+                [[ $(wg show wg0 listen-port) == "$who" ]] || exit 1
+                [[ $(wg show wg0 endpoints | awk '{print $2}') == '(none)' ]] || exit 1
+                peer wg set wgserver peer "$(cat /volume/client.pub)" endpoint "198.18.0.1:$who"
+                peer ping -c 2 -W 4 10.77.0.2
+                peer wg show wgserver latest-handshakes | awk '$2>0 {ok=1}END{exit !ok}'
+                echo OK >&3
+                continue
+                ;;
             http) ;;
             *) exit 1 ;;
         esac

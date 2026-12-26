@@ -130,6 +130,7 @@ if [[ $phase != native ]]; then
         previous 0001 2c4f1c9ac51304e379b8160e4c29bc0d21e1038f de7bafab9d6d63883643409d469787afcfda9a2e0697d9794204108d33fa13a3
         previous 0002 22318bb77cae71367dcfd5fb7652aa87c169bb01 da522a311ce00d2e5ccb1311e29d8e62bf40fce20c9b56a9596b9380f8e78f48
         previous 0003 aa5ae4943b6252e8db76955920a0454131e9c02c a159cd4dfab73a1c99ba211d3272d0944d3a216ac502e2a07243cf6bd614f6c1
+        previous 0004 950f98863427af6d1c648a41d0423fa83575bda7 70054e33a16ec3da262caf8e23ebf3d3441a2a1a1394b7dcf26566b1ea5627d4
         # Mirror the build on the NIC-less guest's loopback with a disposable TLS identity.
         sysroot=$sdk/usr/local/sysroot/usr
         cp "$sysroot/syno-junior/bin/curl" "$rd/usr/bin/"

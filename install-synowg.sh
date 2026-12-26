@@ -6,7 +6,7 @@ export PATH
 umask 077
 fail() { echo "SynoWG：$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail '請使用 sudo /bin/sh install-synowg.sh'
-version=1.0.0-0004
+version=1.0.0-0005
 diagnose=no
 upgrade=no
 update_prefix=
@@ -65,7 +65,7 @@ matches() {
         [ "$(field version "$pkg/INFO")" = "${1:-$version}" ]
 }
 previous() {
-    matches 1.0.0-0001 || matches 1.0.0-0002 || matches 1.0.0-0003
+    matches 1.0.0-0001 || matches 1.0.0-0002 || matches 1.0.0-0003 || matches 1.0.0-0004
 }
 # Invoked by the EXIT trap, including on a failed authorization.
 # shellcheck disable=SC2317
@@ -118,6 +118,14 @@ check_previous() (
     for item in ui/index.cgi bin/synowg-app-priv bin/synowg; do
         regular "$item"
     done
+    if matches 1.0.0-0004; then
+        sha256sum -c - <<'FOURTH' || fail '已安裝的程式與 0004 發行檔不符，已停止更新'
+088366e50a68967b0e6cdee11e423e0ac7c0d65b7d85c631dad77a2f9b95da8d  ui/index.cgi
+75d4fb8031a00275cd0591c187a2a45d5a957e8993d4fa96b4857e0086e2a8f1  bin/synowg-app-priv
+6214d9b603c983fb7dd1a4b403fd1e1d61925c809a301a83d8d884c8111a081e  bin/synowg
+FOURTH
+        exit 0
+    fi
     if matches 1.0.0-0003; then
         sha256sum -c - <<'THIRD' || fail '已安裝的程式與 0003 發行檔不符，已停止更新'
 a561dc2fd86e28426a4d90559862d36f2b8d5dfc22ca922cadd9b3dfb24ff6a9  ui/index.cgi
@@ -235,8 +243,8 @@ if [ -e "$helper" ] || [ -L "$helper" ]; then
     prior=$(readlink "$helper/current") || fail '既有管理工具版本不明'
     case "$prior" in
         "$version") ;;
-        1.0.0-0001|1.0.0-0003)
-            [ "$upgrade" = yes ] || fail '此版管理頁需要同步更新已簽章的管理工具，請使用 --repair'
+        1.0.0-0001|1.0.0-0003|1.0.0-0004)
+            [ "$upgrade" = yes ] || fail '請使用 --upgrade-helper 或 --repair 同步更新已簽章的管理工具'
             if ! active || [ ! -S /run/synowg/local.sock ]; then fail '請先啟動套件及原管理服務'; fi
             if [ "$bundled" = yes ]; then
                 [ -n "$update_prefix" ] || fail '此建置缺少管理工具的更新簽章'
